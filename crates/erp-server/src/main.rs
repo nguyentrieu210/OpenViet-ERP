@@ -535,7 +535,32 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
-        // 2. ExpenseClaim workflow via OpenViet-Framework Document Engine
+        // 2. Seed Employee (EMP-0001) for Link referential integrity, then run ExpenseClaim workflow
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/docs/erp_core/Employee")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "data": {
+                                "employee_code": "EMP-0001",
+                                "full_name": "Alice Nguyen",
+                                "employment_type": "full_time",
+                                "active": true
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
         let res = app
             .clone()
             .oneshot(
