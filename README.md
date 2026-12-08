@@ -4,13 +4,13 @@ Enterprise ERP application suite (Accounting, HRM, Expense & Approval Runtime) b
 
 ## Architecture
 
-`OpenViet-ERP` consumes `ovf-core`, `ovf-engine`, `ovf-plugins`, and `ovf-server` directly from `OpenViet-Framework` via Cargo git dependencies, and layers ERP business domains on top:
+`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, `ovf-server`, and `@openviet-framework/workbench` to release **`v0.1.0`** of `OpenViet-Framework`, and layers ERP business domains on top:
 
 - `crates/accounting` (`ovf-accounting`): double-entry immutable General Ledger (`rust_decimal`, balanced journals, PostgreSQL immutability trigger on `ovf_acc.gl_entry`, authorized reversals, Cedar RBAC, PostgreSQL `FORCE ROW LEVEL SECURITY`, Trial Balance & Account Ledger JSON/CSV reports).
 - `crates/enterprise` (`ovf-enterprise`): P0 approval runtime with GoRules ZEN decisions and optional Temporal worker. See [P0 runtime](docs/p0-runtime.md).
-- `crates/erp-server` (`ovf-erp-server`): Axum server composing `ovf-server`'s framework router with `/api/accounting/*` endpoints and ERP manifests (`modules/erp-core/app.json`, `modules/hrm/app.json`).
+- `crates/erp-server` (`ovf-erp-server`): Axum server composing `ovf-server`'s framework router (`/api/openapi.json`, `/api/custom-doctypes`, `/api/docs/*`, `/api/plugins/*`) with `/api/accounting/*` endpoints and ERP manifests (`modules/erp-core/app.json`, `modules/hrm/app.json`).
 - `modules/erp-core/app.json` & `modules/hrm/app.json`: declarative ERP DocTypes (`Department`, `Employee`, `ExpenseClaim`, `LeaveRequest`, `AttendanceLog`).
-- `apps/web` (`@openviet-erp/web`): OpenVietERP Dockview Workbench extending the framework UI with the `AccountingPanel` (Chart of Accounts, Journal Entries, Post/Reverse, Trial Balance print & CSV export).
+- `apps/web` (`@openviet-erp/web`): thin ERP shell mounting `AccountingPanel` into `@openviet-framework/workbench`'s extensible `WorkbenchApp` (zero duplicated workbench code).
 
 ## Local development
 

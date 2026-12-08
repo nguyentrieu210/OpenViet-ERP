@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Alert, Button, Spin, Tabs, Tag } from '@arco-design/web-react';
-import { useWorkbench } from '../WorkbenchContext';
+import { useWorkbench } from '@openviet-framework/workbench';
 import type {
   AccountRecord,
   AccountType,

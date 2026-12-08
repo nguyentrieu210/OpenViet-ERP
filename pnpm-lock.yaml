@@ -180,6 +180,9 @@ importers:
       '@arco-design/web-react':
         specifier: 2.66.19
         version: 2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@openviet-framework/workbench':
+        specifier: github:nguyentrieu210/OpenViet-Framework#v0.1.0&path:packages/workbench
+        version: https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/30af22b3b432c20b05aa5403ad019cf20fd0460e#path:packages/workbench(@arco-design/web-react@2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview-react@8.11.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview@8.11.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       dockview:
         specifier: 8.11.0
         version: 8.11.0
@@ -376,6 +379,16 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@openviet-framework/workbench@https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/30af22b3b432c20b05aa5403ad019cf20fd0460e#path:packages/workbench':
+    resolution: {gitHosted: true, integrity: sha512-4az3uMkq+e6Qe3kg9M1ZvBvwzlkFBkGHWxmK3jrgej8ZKAtR0TK8ETU/TqhzXUQkcDZ3Ut/6WYJdIwaA9+txUA==, path: packages/workbench, tarball: https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/30af22b3b432c20b05aa5403ad019cf20fd0460e}
+    version: 0.1.0
+    peerDependencies:
+      '@arco-design/web-react': '>=2.66.0'
+      dockview: '>=8.0.0'
+      dockview-react: '>=8.0.0'
+      react: '>=19.0.0'
+      react-dom: '>=19.0.0'
 
   '@rollup/rollup-android-arm-eabi@4.69.3':
     resolution: {integrity: sha512-WDG3WNktJVR+OTqdP/OrBg2b+JXXIgIZ+Ppzp7gjaRK9C59fn3vcFhUqjtxiscE9lygTYP3EFxY9xTLUfEFRaw==}
@@ -878,6 +891,14 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@openviet-framework/workbench@https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/30af22b3b432c20b05aa5403ad019cf20fd0460e#path:packages/workbench(@arco-design/web-react@2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview-react@8.11.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview@8.11.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@arco-design/web-react': 2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      dockview: 8.11.0
+      dockview-react: 8.11.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@rollup/rollup-android-arm-eabi@4.69.3':
     optional: true
