@@ -1,0 +1,189 @@
+{
+  "id": "hrm",
+  "label": "Nhân sự (HRM)",
+  "version": 1,
+  "description": "Phân hệ nghỉ phép và chấm công phụ thuộc danh mục nhân viên từ phân hệ erp_core.",
+  "dependencies": ["erp_core"],
+  "doctypes": [
+    {
+      "name": "LeaveRequest",
+      "label": "Đơn xin nghỉ phép",
+      "version": 1,
+      "description": "Chứng từ xin nghỉ phép liên kết chéo sang erp_core.Employee kèm quy trình phê duyệt.",
+      "is_submittable": true,
+      "naming_series": "LR-.YYYY.-.####",
+      "title_field": "reason",
+      "workflow": {
+        "version": 1,
+        "states": [
+          {
+            "name": "draft",
+            "label": "Bản nháp",
+            "doc_status": "draft",
+            "is_initial": true
+          },
+          {
+            "name": "pending_approval",
+            "label": "Chờ duyệt",
+            "doc_status": "draft"
+          },
+          {
+            "name": "approved",
+            "label": "Đã duyệt",
+            "doc_status": "submitted"
+          },
+          {
+            "name": "rejected",
+            "label": "Từ chối",
+            "doc_status": "draft"
+          },
+          {
+            "name": "cancelled",
+            "label": "Đã hủy",
+            "doc_status": "cancelled",
+            "is_terminal": true
+          }
+        ],
+        "transitions": [
+          {
+            "action": "request_approval",
+            "label": "Gửi duyệt",
+            "from_state": "draft",
+            "to_state": "pending_approval",
+            "allowed_roles": ["editor", "admin"]
+          },
+          {
+            "action": "approve",
+            "label": "Phê duyệt",
+            "from_state": "pending_approval",
+            "to_state": "approved",
+            "allowed_roles": ["approver", "admin"],
+            "forbid_creator": true
+          },
+          {
+            "action": "reject",
+            "label": "Từ chối",
+            "from_state": "pending_approval",
+            "to_state": "rejected",
+            "allowed_roles": ["approver", "admin"],
+            "forbid_creator": true,
+            "require_comment": true
+          },
+          {
+            "action": "reopen",
+            "label": "Mở lại nháp",
+            "from_state": "rejected",
+            "to_state": "draft",
+            "allowed_roles": ["editor", "admin"]
+          },
+          {
+            "action": "cancel",
+            "label": "Hủy đơn",
+            "from_state": "approved",
+            "to_state": "cancelled",
+            "allowed_roles": ["approver", "admin"],
+            "require_comment": true
+          }
+        ]
+      },
+      "fields": [
+        {
+          "name": "employee",
+          "label": "Nhân viên",
+          "field_type": "link",
+          "required": true,
+          "target_doctype": "erp_core.Employee",
+          "in_list_view": true,
+          "section": "Thông tin đơn",
+          "description": "Liên kết chéo phân hệ tới erp_core.Employee."
+        },
+        {
+          "name": "leave_type",
+          "label": "Loại nghỉ phép",
+          "field_type": "select",
+          "required": true,
+          "options": ["annual", "sick", "unpaid", "maternity"],
+          "default": "annual",
+          "in_list_view": true,
+          "section": "Thông tin đơn"
+        },
+        {
+          "name": "from_date",
+          "label": "Từ ngày",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thời gian"
+        },
+        {
+          "name": "to_date",
+          "label": "Đến ngày",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thời gian"
+        },
+        {
+          "name": "days",
+          "label": "Số ngày nghỉ",
+          "field_type": "integer",
+          "required": true,
+          "default": 1,
+          "in_list_view": true,
+          "section": "Thời gian"
+        },
+        {
+          "name": "reason",
+          "label": "Lý do nghỉ",
+          "field_type": "textarea",
+          "required": true,
+          "section": "Chi tiết"
+        }
+      ]
+    },
+    {
+      "name": "AttendanceLog",
+      "label": "Nhật ký chấm công",
+      "version": 1,
+      "description": "Ghi nhận trạng thái làm việc hàng ngày của nhân viên.",
+      "is_submittable": false,
+      "title_field": "work_date",
+      "fields": [
+        {
+          "name": "employee",
+          "label": "Nhân viên",
+          "field_type": "link",
+          "required": true,
+          "target_doctype": "erp_core.Employee",
+          "in_list_view": true,
+          "section": "Chấm công"
+        },
+        {
+          "name": "work_date",
+          "label": "Ngày làm việc",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Chấm công"
+        },
+        {
+          "name": "status",
+          "label": "Trạng thái",
+          "field_type": "select",
+          "required": true,
+          "options": ["present", "remote", "on_leave", "absent"],
+          "default": "present",
+          "in_list_view": true,
+          "section": "Chấm công"
+        },
+        {
+          "name": "note",
+          "label": "Ghi chú",
+          "field_type": "text",
+          "required": false,
+          "section": "Chấm công"
+        }
+      ]
+    }
+  ]
+}

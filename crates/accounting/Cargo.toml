@@ -1,0 +1,17 @@
+[package]
+name = "ovf-accounting"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ovf-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "rust_decimal", "json", "macros", "migrate"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+rust_decimal = { version = "1", features = ["serde-with-str"] }
+cedar-policy = "4.14"
+thiserror = "2"
+async-trait = "0.1"

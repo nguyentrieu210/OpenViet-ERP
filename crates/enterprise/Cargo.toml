@@ -1,0 +1,31 @@
+[package]
+name = "ovf-enterprise"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+temporal = ["dep:temporalio-sdk", "dep:temporalio-client", "dep:temporalio-common", "dep:temporalio-macros", "dep:temporalio-workflow", "dep:futures"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["time", "signal"] }
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "rust_decimal", "macros", "migrate"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+rust_decimal = { version = "1", features = ["serde-with-str"] }
+cedar-policy = "4.14"
+zen-engine = "2.1.8"
+anyhow = "1"
+thiserror = "2"
+temporalio-sdk = { version = "1", optional = true }
+temporalio-client = { version = "1", optional = true }
+temporalio-common = { version = "1", optional = true }
+temporalio-macros = { version = "1", optional = true }
+temporalio-workflow = { version = "1", optional = true }
+futures = { version = "0.3", optional = true }
+
+[[bin]]
+name = "erp-p0-workflow"
+path = "src/bin/workflow.rs"
+required-features = ["temporal"]

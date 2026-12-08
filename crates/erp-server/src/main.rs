@@ -1,0 +1,660 @@
+use axum::{
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use chrono::NaiveDate;
+use ovf_accounting::{
+    account_ledger_to_csv, trial_balance_to_csv, AccountingAuthorizer, AccountingError,
+    AccountingService, CreateAccountInput, CreateJournalInput, MemoryAccountingStore,
+    PgAccountingStore,
+};
+use ovf_core::{AppManifest, AppRegistry};
+use ovf_engine::{
+    CedarAuthorizer, DocumentService, MemoryDocumentStore, PgDocumentStore, TokenVerifier,
+};
+use ovf_server::{
+    build_plugin_runtime, build_registry_with_manifests, build_router as build_framework_router,
+    init_verifier, verify_bearer_header, ApiError, AppState, DocumentRuntime, VALIDATE_BODY_LIMIT,
+    WRITE_BODY_LIMIT,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{env, sync::Arc};
+use uuid::Uuid;
+
+#[derive(Clone)]
+struct AccountingRuntime {
+    service: Arc<AccountingService>,
+    verifier: Arc<dyn TokenVerifier>,
+}
+
+#[derive(Clone)]
+struct AccountingState {
+    runtime: Option<AccountingRuntime>,
+}
+
+fn map_accounting_error(err: AccountingError) -> ApiError {
+    match err {
+        AccountingError::Denied => ApiError(
+            StatusCode::FORBIDDEN,
+            json!({"error": "forbidden", "message": "access denied"}),
+        ),
+        AccountingError::NotFound => ApiError(
+            StatusCode::NOT_FOUND,
+            json!({"error": "not_found", "message": "accounting resource not found"}),
+        ),
+        AccountingError::Validation(msg) => ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "validation_failed", "message": msg}),
+        ),
+        AccountingError::Conflict(msg) => ApiError(
+            StatusCode::CONFLICT,
+            json!({"error": "conflict", "message": msg}),
+        ),
+        AccountingError::BadRequest(msg) => ApiError(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "bad_request", "message": msg}),
+        ),
+        AccountingError::Internal(_)
+        | AccountingError::Db(_)
+        | AccountingError::Migration(_) => ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "internal_error", "message": "internal server error"}),
+        ),
+    }
+}
+
+fn require_accounting(state: &AccountingState) -> Result<&AccountingRuntime, ApiError> {
+    state.runtime.as_ref().ok_or_else(|| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "accounting_unavailable",
+                "message": "Configure OVF_OIDC_JWKS_URL (or OVF_AUTH_SECRET) and DATABASE_URL (or OVF_DEV_MEMORY_STORE=1) to enable accounting APIs."
+            }),
+        )
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct CompanyQuery {
+    company: String,
+}
+
+async fn list_accounts(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(q): Query<CompanyQuery>,
+) -> Result<Json<Vec<ovf_accounting::Account>>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let rows = rt
+        .service
+        .list_accounts(&actor, &q.company)
+        .await
+        .map_err(map_accounting_error)?;
+    Ok(Json(rows))
+}
+
+async fn create_account(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Json(input): Json<CreateAccountInput>,
+) -> Result<(StatusCode, Json<ovf_accounting::Account>), ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let acct = rt
+        .service
+        .create_account(&actor, input)
+        .await
+        .map_err(map_accounting_error)?;
+    Ok((StatusCode::CREATED, Json(acct)))
+}
+
+async fn list_journals(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(q): Query<CompanyQuery>,
+) -> Result<Json<Vec<ovf_accounting::JournalEntry>>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let rows = rt
+        .service
+        .list_journals(&actor, &q.company)
+        .await
+        .map_err(map_accounting_error)?;
+    Ok(Json(rows))
+}
+
+async fn create_journal(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Json(input): Json<CreateJournalInput>,
+) -> Result<(StatusCode, Json<ovf_accounting::JournalEntry>), ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let idempotency_key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let entry = rt
+        .service
+        .create_journal_draft(&actor, input, idempotency_key)
+        .await
+        .map_err(map_accounting_error)?;
+    Ok((StatusCode::CREATED, Json(entry)))
+}
+
+#[derive(Debug, Deserialize)]
+struct PostJournalRequest {
+    company_code: String,
+    expected_version: i64,
+}
+
+async fn post_journal(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<PostJournalRequest>,
+) -> Result<Json<ovf_accounting::JournalEntry>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let posted = rt
+        .service
+        .post_journal(&actor, &body.company_code, id, body.expected_version)
+        .await
+        .map_err(map_accounting_error)?;
+    Ok(Json(posted))
+}
+
+#[derive(Debug, Deserialize)]
+struct ReverseJournalRequest {
+    company_code: String,
+    expected_version: i64,
+    reversal_date: NaiveDate,
+    reason: String,
+}
+
+async fn reverse_journal(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ReverseJournalRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let idempotency_key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let (original, reversal) = rt
+        .service
+        .reverse_journal(
+            &actor,
+            &body.company_code,
+            id,
+            body.expected_version,
+            body.reversal_date,
+            &body.reason,
+            idempotency_key,
+        )
+        .await
+        .map_err(map_accounting_error)?;
+    Ok(Json(json!({ "original": original, "reversal": reversal })))
+}
+
+#[derive(Debug, Deserialize)]
+struct TrialBalanceQuery {
+    company: String,
+    as_of: Option<NaiveDate>,
+    format: Option<String>,
+}
+
+fn csv_response(filename: &str, body: String) -> Response {
+    let mut resp = (StatusCode::OK, body).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    if let Ok(val) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, val);
+    }
+    resp
+}
+
+async fn report_trial_balance(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(q): Query<TrialBalanceQuery>,
+) -> Result<Response, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let report = rt
+        .service
+        .trial_balance_report(&actor, &q.company, q.as_of)
+        .await
+        .map_err(map_accounting_error)?;
+    if q.format.as_deref() == Some("csv") {
+        let csv = trial_balance_to_csv(&report);
+        Ok(csv_response("trial-balance.csv", csv))
+    } else {
+        Ok(Json(report).into_response())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct AccountLedgerQuery {
+    company: String,
+    account: String,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    format: Option<String>,
+}
+
+async fn report_account_ledger(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(q): Query<AccountLedgerQuery>,
+) -> Result<Response, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let report = rt
+        .service
+        .account_ledger_report(&actor, &q.company, &q.account, q.from, q.to)
+        .await
+        .map_err(map_accounting_error)?;
+    if q.format.as_deref() == Some("csv") {
+        let csv = account_ledger_to_csv(&report);
+        Ok(csv_response("account-ledger.csv", csv))
+    } else {
+        Ok(Json(report).into_response())
+    }
+}
+
+fn build_erp_registry() -> Result<AppRegistry, Box<dyn std::error::Error>> {
+    let erp_core: AppManifest =
+        serde_json::from_str(include_str!("../../../modules/erp-core/app.json"))?;
+    let hrm: AppManifest = serde_json::from_str(include_str!("../../../modules/hrm/app.json"))?;
+    if env::var("OVF_MODULES_DIR").is_ok() {
+        build_registry_with_manifests(vec![erp_core, hrm])
+    } else {
+        let mut registry = AppRegistry::default();
+        registry
+            .register_all(vec![hrm, erp_core])
+            .map_err(std::io::Error::other)?;
+        Ok(registry)
+    }
+}
+
+fn build_accounting_router(state: AccountingState) -> Router {
+    Router::new()
+        .route(
+            "/api/accounting/accounts",
+            get(list_accounts)
+                .post(create_account)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/accounting/journals",
+            get(list_journals)
+                .post(create_journal)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/accounting/journals/{id}/post",
+            post(post_journal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/accounting/journals/{id}/reverse",
+            post(reverse_journal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/accounting/reports/trial-balance", get(report_trial_balance))
+        .route("/api/accounting/reports/ledger", get(report_account_ledger))
+        .with_state(state)
+}
+
+fn build_erp_router(fw_state: AppState, acc_state: AccountingState) -> Router {
+    build_framework_router(fw_state).merge(build_accounting_router(acc_state))
+}
+
+async fn init_runtimes(
+    registry: Arc<AppRegistry>,
+) -> Result<(Option<DocumentRuntime>, Option<AccountingRuntime>), Box<dyn std::error::Error>> {
+    let Some((verifier, auth_mode)) = init_verifier()? else {
+        return Ok((None, None));
+    };
+    let doc_authz = Arc::new(CedarAuthorizer::new()?);
+    let acc_authz = Arc::new(AccountingAuthorizer::new()?);
+
+    if let Ok(db_url) = env::var("DATABASE_URL") {
+        let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
+        let acc_store = Arc::new(PgAccountingStore::connect(&db_url).await?);
+        return Ok((
+            Some(DocumentRuntime {
+                service: Arc::new(DocumentService::new(registry, doc_authz, doc_store)),
+                verifier: verifier.clone(),
+                backend: "postgres",
+                auth_mode,
+            }),
+            Some(AccountingRuntime {
+                service: Arc::new(AccountingService::new(acc_authz, acc_store)),
+                verifier,
+            }),
+        ));
+    }
+
+    if env::var("OVF_DEV_MEMORY_STORE").as_deref() == Ok("1") {
+        eprintln!(
+            "WARNING: OVF_DEV_MEMORY_STORE=1 enabled — ERP documents and accounting ledger are stored in ephemeral memory only."
+        );
+        return Ok((
+            Some(DocumentRuntime {
+                service: Arc::new(DocumentService::new(
+                    registry,
+                    doc_authz,
+                    Arc::new(MemoryDocumentStore::new()),
+                )),
+                verifier: verifier.clone(),
+                backend: "memory",
+                auth_mode,
+            }),
+            Some(AccountingRuntime {
+                service: Arc::new(AccountingService::new(
+                    acc_authz,
+                    Arc::new(MemoryAccountingStore::new()),
+                )),
+                verifier,
+            }),
+        ));
+    }
+
+    Ok((None, None))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let registry = Arc::new(build_erp_registry()?);
+    let plugins = Arc::new(build_plugin_runtime()?);
+    let (documents, accounting) = init_runtimes(registry.clone()).await?;
+    let backend = documents.as_ref().map_or("disabled", |d| d.backend);
+    let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
+
+    let app = build_erp_router(
+        AppState {
+            platform: "OpenVietERP",
+            registry,
+            plugins,
+            documents,
+        },
+        AccountingState {
+            runtime: accounting,
+        },
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
+    println!(
+        "OpenVietERP dev API (powered by OpenViet-Framework): http://127.0.0.1:8080 (storage: {backend}, auth: {auth_mode})"
+    );
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::Body,
+        http::{Method, Request},
+    };
+    use http_body_util::BodyExt;
+    use ovf_engine::{Hs256JwtVerifier, Principal, Role, DEFAULT_AUDIENCE, DEFAULT_ISSUER};
+    use tower::ServiceExt;
+
+    const TEST_SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
+
+    fn authenticated_erp_app() -> (Router, Hs256JwtVerifier) {
+        let registry = Arc::new(build_erp_registry().unwrap());
+        let plugins = Arc::new(build_plugin_runtime().unwrap());
+        let verifier =
+            Hs256JwtVerifier::new(TEST_SECRET, DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
+        let verifier_arc: Arc<dyn TokenVerifier> = Arc::new(verifier.clone());
+
+        let router = build_erp_router(
+            AppState {
+                platform: "OpenVietERP",
+                registry: registry.clone(),
+                plugins,
+                documents: Some(DocumentRuntime {
+                    service: Arc::new(DocumentService::new(
+                        registry,
+                        Arc::new(CedarAuthorizer::new().unwrap()),
+                        Arc::new(MemoryDocumentStore::new()),
+                    )),
+                    verifier: verifier_arc.clone(),
+                    backend: "memory",
+                    auth_mode: "hs256_dev",
+                }),
+            },
+            AccountingState {
+                runtime: Some(AccountingRuntime {
+                    service: Arc::new(AccountingService::new(
+                        Arc::new(AccountingAuthorizer::new().unwrap()),
+                        Arc::new(MemoryAccountingStore::new()),
+                    )),
+                    verifier: verifier_arc,
+                }),
+            },
+        );
+        (router, verifier)
+    }
+
+    async fn json_body(response: Response) -> Value {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn text_body(response: Response) -> String {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn erp_modules_accounting_reports_and_hrm_integration() {
+        let (app, verifier) = authenticated_erp_app();
+        let tenant = Uuid::new_v4();
+
+        let admin_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "cfo".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        let editor_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "alice".into(), [Role::Editor]).unwrap(),
+                300,
+            )
+            .unwrap();
+        let approver_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "bob".into(), [Role::Approver]).unwrap(),
+                300,
+            )
+            .unwrap();
+
+        // 1. Health & ERP apps (erp_core + hrm)
+        let res = app
+            .clone()
+            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let health = json_body(res).await;
+        assert_eq!(health["platform"], "OpenVietERP");
+        assert_eq!(health["apps"], 2);
+        assert_eq!(health["doctypes"], 6);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/doctypes/hrm/LeaveRequest")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // 2. ExpenseClaim workflow via OpenViet-Framework Document Engine
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/docs/erp_core/ExpenseClaim")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "data": {
+                                "requester": "EMP-0001",
+                                "claim_date": "2026-12-08",
+                                "category": "travel",
+                                "amount_vnd": "2500000",
+                                "currency": "VND",
+                                "items": [
+                                    {"expense_type": "travel", "description": "Vé máy bay", "qty": 1, "amount_vnd": "2500000"}
+                                ],
+                                "justification": "Công tác khách hàng"
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        // 3. Accounting: create accounts, draft journal, post, Trial Balance CSV, reverse
+        for (code, name, acct_type) in [
+            ("111", "Tiền mặt", "asset"),
+            ("642", "Chi phí quản lý", "expense"),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/api/accounting/accounts")
+                        .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({
+                                "company_code": "OVF-VN",
+                                "code": code,
+                                "name": name,
+                                "account_type": acct_type,
+                                "currency": "VND"
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CREATED);
+        }
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/accounting/journals")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "company_code": "OVF-VN",
+                            "posting_date": "2026-12-08",
+                            "currency": "VND",
+                            "memo": "Chi tiền văn phòng phẩm",
+                            "lines": [
+                                {"account_code": "642", "debit": "1500000", "credit": "0"},
+                                {"account_code": "111", "debit": "0", "credit": "1500000"}
+                            ]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let draft = json_body(res).await;
+        let je_id = draft["id"].as_str().unwrap().to_string();
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/accounting/journals/{je_id}/post"))
+                    .header(header::AUTHORIZATION, format!("Bearer {approver_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"company_code": "OVF-VN", "expected_version": 1}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let posted = json_body(res).await;
+        assert_eq!(posted["entry_no"], "JE-2026-0001");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/accounting/reports/trial-balance?company=OVF-VN&format=csv")
+                    .header(header::AUTHORIZATION, format!("Bearer {approver_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let csv = text_body(res).await;
+        assert!(csv.contains("TOTAL,,,,1500000,1500000,0"));
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/accounting/journals/{je_id}/reverse"))
+                    .header(header::AUTHORIZATION, format!("Bearer {approver_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "company_code": "OVF-VN",
+                            "expected_version": 2,
+                            "reversal_date": "2026-12-08",
+                            "reason": "Điều chỉnh nhầm kỳ"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let rev_body = json_body(res).await;
+        assert_eq!(rev_body["original"]["status"], "reversed");
+        assert_eq!(rev_body["reversal"]["entry_no"], "JE-2026-0002");
+    }
+}
+

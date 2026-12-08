@@ -1,0 +1,85 @@
+{
+  "contentType": "application/vnd.gorules.decision",
+  "nodes": [
+    {
+      "id": "in",
+      "name": "Request",
+      "type": "inputNode",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "content": {
+        "schema": ""
+      }
+    },
+    {
+      "id": "route",
+      "name": "Authority",
+      "type": "decisionTableNode",
+      "position": {
+        "x": 250,
+        "y": 0
+      },
+      "content": {
+        "hitPolicy": "first",
+        "inputs": [
+          {
+            "id": "amount",
+            "name": "Amount VND",
+            "field": "amount_vnd"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "role",
+            "name": "Required role",
+            "field": "required_role"
+          }
+        ],
+        "rules": [
+          {
+            "_id": "r1",
+            "amount": ">= 10000000",
+            "role": "\"director\""
+          },
+          {
+            "_id": "r2",
+            "amount": "< 10000000",
+            "role": "\"manager\""
+          }
+        ],
+        "passThrough": false,
+        "inputField": null,
+        "outputPath": null,
+        "executionMode": "single"
+      }
+    },
+    {
+      "id": "out",
+      "name": "Response",
+      "type": "outputNode",
+      "position": {
+        "x": 500,
+        "y": 0
+      },
+      "content": {
+        "schema": ""
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "type": "edge",
+      "sourceId": "in",
+      "targetId": "route"
+    },
+    {
+      "id": "e2",
+      "type": "edge",
+      "sourceId": "route",
+      "targetId": "out"
+    }
+  ]
+}

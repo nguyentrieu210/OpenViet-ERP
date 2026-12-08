@@ -1,0 +1,24 @@
+# SPEC 010 — Accounting and finance
+
+## Purpose
+
+`ovf-accounting` implements a double-entry general ledger isolated behind typed application services, enforcing exact decimal monetary arithmetic, balanced journals, immutable posted ledgers, and authorized reversals rather than mutation.
+
+## Tenant, company, and chart of accounts
+
+- Every accounting record carries both `tenant_id` (isolation boundary) and `company_code` (legal/accounting entity within the tenant).
+- `Account` defines `(tenant_id, company_code, code, name, account_type, currency, is_active)` with `account_type` in `asset | liability | equity | income | expense`. Account codes are unique per `(tenant_id, company_code)`.
+
+## Journal entries and ledger invariants
+
+- Monetary quantities use exact `rust_decimal::Decimal` strings (never binary floating-point). Each line declares non-negative `debit` and `credit` where exactly one side is strictly positive (`> 0`) and the other is `0`.
+- A `JournalEntry` requires at least 2 lines, valid ISO `posting_date` (`YYYY-MM-DD`), explicit `currency` matching all referenced active accounts in the same `(tenant_id, company_code)`, and balanced totals: `sum(debit) == sum(credit) > 0`.
+- Entries start as `draft` (`version = 1`) with optional `idempotency_key` scoped to `(tenant_id, company_code)`.
+- **Posting (`post_journal`)**: requires optimistic `expected_version`, re-validates balance and active accounts, atomically allocates a monotonic `entry_no` (`JE-YYYY-####`), transitions `draft -> posted`, inserts immutable `ovf_acc.gl_entry` ledger rows, and writes a transactional outbox event (`accounting.journal_posted`).
+- **Immutability**: Once posted, a journal entry and its `gl_entry` rows cannot be updated or deleted. PostgreSQL enforces this via `BEFORE UPDATE OR DELETE` triggers on `ovf_acc.gl_entry` in addition to application-service checks.
+- **Reversal (`reverse_journal`)**: corrections on a `posted` entry require `reversal_date`, non-blank `reason`, and `expected_version`; atomically creates and posts an offsetting reversal entry swapping `debit <-> credit` on every line, links `reverses_id` / `reversed_by_id`, transitions the original entry `posted -> reversed`, appends offsetting immutable `gl_entry` rows, and writes an outbox event (`accounting.journal_reversed`). A reversed entry cannot be reversed a second time.
+
+## Authorization and storage
+
+- All accounting tables (`ovf_acc.account`, `ovf_acc.journal_entry`, `ovf_acc.journal_line`, `ovf_acc.gl_entry`, `ovf_acc.naming_counter`, `ovf_acc.outbox`) enforce `ENABLE + FORCE ROW LEVEL SECURITY` by `app.tenant_id`.
+- Cedar policy (`crates/accounting/policies/accounting.cedar`) is deny-by-default: `viewer` (`read`, `list`, `report`), `editor` (`read`, `list`, `report`, `create_draft`), `approver` (`read`, `list`, `report`, `post`, `reverse`), `admin` (all actions including `manage_accounts`). Cross-tenant access is unconditionally forbidden.

@@ -1,0 +1,1126 @@
+use crate::error::{AccountingError, Result};
+use crate::model::{
+    Account, AccountType, GlEntry, JournalEntry, JournalLine, JournalStatus,
+};
+use async_trait::async_trait;
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use rust_decimal::Decimal;
+use serde_json::json;
+use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
+use std::collections::BTreeMap;
+use tokio::sync::RwLock;
+use uuid::Uuid;
+
+pub struct CreateAccountParams {
+    pub tenant_id: Uuid,
+    pub company_code: String,
+    pub code: String,
+    pub name: String,
+    pub account_type: AccountType,
+    pub currency: String,
+}
+
+pub struct CreateJournalDraftParams {
+    pub tenant_id: Uuid,
+    pub company_code: String,
+    pub posting_date: NaiveDate,
+    pub currency: String,
+    pub memo: String,
+    pub lines: Vec<JournalLine>,
+    pub actor_id: String,
+    pub idempotency_key: Option<String>,
+}
+
+pub struct PostJournalParams {
+    pub tenant_id: Uuid,
+    pub company_code: String,
+    pub journal_id: Uuid,
+    pub expected_version: i64,
+    pub actor_id: String,
+}
+
+pub struct ReverseJournalParams {
+    pub tenant_id: Uuid,
+    pub company_code: String,
+    pub journal_id: Uuid,
+    pub expected_version: i64,
+    pub reversal_date: NaiveDate,
+    pub reason: String,
+    pub actor_id: String,
+    pub idempotency_key: Option<String>,
+}
+
+#[async_trait]
+pub trait AccountingStore: Send + Sync {
+    async fn create_account(&self, params: CreateAccountParams) -> Result<Account>;
+    async fn list_accounts(&self, tenant_id: Uuid, company_code: &str) -> Result<Vec<Account>>;
+    async fn create_journal_draft(&self, params: CreateJournalDraftParams) -> Result<JournalEntry>;
+    async fn list_journals(&self, tenant_id: Uuid, company_code: &str) -> Result<Vec<JournalEntry>>;
+    async fn read_journal(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        id: Uuid,
+    ) -> Result<JournalEntry>;
+    async fn post_journal(&self, params: PostJournalParams) -> Result<JournalEntry>;
+    async fn reverse_journal(
+        &self,
+        params: ReverseJournalParams,
+    ) -> Result<(JournalEntry, JournalEntry)>;
+    async fn list_gl_entries(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        account_code: Option<&str>,
+        from_date: Option<NaiveDate>,
+        to_date: Option<NaiveDate>,
+    ) -> Result<Vec<GlEntry>>;
+}
+
+#[derive(sqlx::FromRow)]
+struct PgAccountRow {
+    tenant_id: Uuid,
+    company_code: String,
+    code: String,
+    name: String,
+    account_type: String,
+    currency: String,
+    is_active: bool,
+    created_at: DateTime<Utc>,
+}
+
+impl TryFrom<PgAccountRow> for Account {
+    type Error = AccountingError;
+    fn try_from(row: PgAccountRow) -> Result<Self> {
+        let account_type = AccountType::parse(&row.account_type).ok_or_else(|| {
+            AccountingError::Internal(format!("invalid account_type: {}", row.account_type))
+        })?;
+        Ok(Self {
+            tenant_id: row.tenant_id,
+            company_code: row.company_code,
+            code: row.code,
+            name: row.name,
+            account_type,
+            currency: row.currency,
+            is_active: row.is_active,
+            created_at: row.created_at,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgJournalRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    company_code: String,
+    entry_no: Option<String>,
+    posting_date: NaiveDate,
+    currency: String,
+    memo: String,
+    status: String,
+    version: i64,
+    reverses_id: Option<Uuid>,
+    reversed_by_id: Option<Uuid>,
+    created_by: String,
+    posted_by: Option<String>,
+    created_at: DateTime<Utc>,
+    posted_at: Option<DateTime<Utc>>,
+}
+
+#[derive(sqlx::FromRow)]
+struct PgLineRow {
+    line_no: i32,
+    account_code: String,
+    debit: Decimal,
+    credit: Decimal,
+    description: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct PgGlRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    company_code: String,
+    journal_id: Uuid,
+    entry_no: String,
+    line_no: i32,
+    posting_date: NaiveDate,
+    account_code: String,
+    currency: String,
+    debit: Decimal,
+    credit: Decimal,
+    description: Option<String>,
+    created_at: DateTime<Utc>,
+}
+
+impl From<PgGlRow> for GlEntry {
+    fn from(r: PgGlRow) -> Self {
+        Self {
+            tenant_id: r.tenant_id,
+            id: r.id,
+            company_code: r.company_code,
+            journal_id: r.journal_id,
+            entry_no: r.entry_no,
+            line_no: r.line_no,
+            posting_date: r.posting_date,
+            account_code: r.account_code,
+            currency: r.currency,
+            debit: r.debit,
+            credit: r.credit,
+            description: r.description,
+            created_at: r.created_at,
+        }
+    }
+}
+
+/// Authoritative PostgreSQL Accounting store with RLS and immutable GL triggers (SPEC 010).
+#[derive(Clone)]
+pub struct PgAccountingStore {
+    pool: PgPool,
+}
+
+impl PgAccountingStore {
+    pub async fn connect(url: &str) -> Result<Self> {
+        let pool = PgPoolOptions::new().max_connections(10).connect(url).await?;
+        let bypass: bool = sqlx::query_scalar(
+            "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user",
+        )
+        .fetch_one(&pool)
+        .await?;
+        if bypass {
+            return Err(AccountingError::Internal(
+                "database role must not be superuser or BYPASSRLS".into(),
+            ));
+        }
+        Ok(Self { pool })
+    }
+
+    pub async fn migrate(&self) -> Result<()> {
+        let mut migrator = sqlx::migrate!("./migrations");
+        migrator.set_ignore_missing(true);
+        migrator.run(&self.pool).await?;
+        Ok(())
+    }
+
+    async fn scoped(&self, tenant_id: Uuid) -> Result<Transaction<'_, Postgres>> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+            .bind(tenant_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx)
+    }
+
+    async fn allocate_entry_no(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        company_code: &str,
+        posting_date: NaiveDate,
+    ) -> Result<String> {
+        let series_key = format!("JE-{:04}-", posting_date.year());
+        let seq: i64 = sqlx::query_scalar(
+            "INSERT INTO ovf_acc.naming_counter (tenant_id, company_code, series_key, current_value)
+             VALUES ($1, $2, $3, 1)
+             ON CONFLICT (tenant_id, company_code, series_key)
+             DO UPDATE SET current_value = ovf_acc.naming_counter.current_value + 1
+             RETURNING current_value",
+        )
+        .bind(tenant_id)
+        .bind(company_code)
+        .bind(&series_key)
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok(format!("{series_key}{seq:04}"))
+    }
+
+    async fn hydrate_journal(
+        tx: &mut Transaction<'_, Postgres>,
+        row: PgJournalRow,
+    ) -> Result<JournalEntry> {
+        let lines: Vec<PgLineRow> = sqlx::query_as(
+            "SELECT line_no, account_code, debit, credit, description
+             FROM ovf_acc.journal_line
+             WHERE tenant_id=$1 AND journal_id=$2
+             ORDER BY line_no ASC",
+        )
+        .bind(row.tenant_id)
+        .bind(row.id)
+        .fetch_all(&mut **tx)
+        .await?;
+        let status = JournalStatus::parse(&row.status)
+            .ok_or_else(|| AccountingError::Internal(format!("invalid status: {}", row.status)))?;
+        Ok(JournalEntry {
+            tenant_id: row.tenant_id,
+            id: row.id,
+            company_code: row.company_code,
+            entry_no: row.entry_no,
+            posting_date: row.posting_date,
+            currency: row.currency,
+            memo: row.memo,
+            status,
+            version: row.version,
+            reverses_id: row.reverses_id,
+            reversed_by_id: row.reversed_by_id,
+            created_by: row.created_by,
+            posted_by: row.posted_by,
+            created_at: row.created_at,
+            posted_at: row.posted_at,
+            lines: lines
+                .into_iter()
+                .map(|l| JournalLine {
+                    line_no: l.line_no,
+                    account_code: l.account_code,
+                    debit: l.debit.normalize(),
+                    credit: l.credit.normalize(),
+                    description: l.description,
+                })
+                .collect(),
+        })
+    }
+
+    async fn validate_accounts_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        company_code: &str,
+        currency: &str,
+        lines: &[JournalLine],
+    ) -> Result<()> {
+        for line in lines {
+            let row: Option<(String, bool)> = sqlx::query_as(
+                "SELECT currency, is_active FROM ovf_acc.account
+                 WHERE tenant_id=$1 AND company_code=$2 AND code=$3",
+            )
+            .bind(tenant_id)
+            .bind(company_code)
+            .bind(&line.account_code)
+            .fetch_optional(&mut **tx)
+            .await?;
+            let Some((acct_currency, is_active)) = row else {
+                return Err(AccountingError::Validation(format!(
+                    "unknown account '{}' in company '{}'",
+                    line.account_code, company_code
+                )));
+            };
+            if !is_active {
+                return Err(AccountingError::Validation(format!(
+                    "account '{}' is inactive",
+                    line.account_code
+                )));
+            }
+            if acct_currency != currency {
+                return Err(AccountingError::Validation(format!(
+                    "account '{}' currency '{}' does not match journal currency '{}'",
+                    line.account_code, acct_currency, currency
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl AccountingStore for PgAccountingStore {
+    async fn create_account(&self, params: CreateAccountParams) -> Result<Account> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let inserted: Option<PgAccountRow> = sqlx::query_as(
+            "INSERT INTO ovf_acc.account (tenant_id, company_code, code, name, account_type, currency)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT DO NOTHING
+             RETURNING tenant_id, company_code, code, name, account_type, currency, is_active, created_at",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.company_code)
+        .bind(&params.code)
+        .bind(&params.name)
+        .bind(params.account_type.as_str())
+        .bind(&params.currency)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = inserted else {
+            return Err(AccountingError::Conflict(format!(
+                "account '{}' already exists in company '{}'",
+                params.code, params.company_code
+            )));
+        };
+        tx.commit().await?;
+        Account::try_from(row)
+    }
+
+    async fn list_accounts(&self, tenant_id: Uuid, company_code: &str) -> Result<Vec<Account>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgAccountRow> = sqlx::query_as(
+            "SELECT tenant_id, company_code, code, name, account_type, currency, is_active, created_at
+             FROM ovf_acc.account
+             WHERE tenant_id=$1 AND company_code=$2
+             ORDER BY code ASC",
+        )
+        .bind(tenant_id)
+        .bind(company_code)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.into_iter().map(Account::try_from).collect()
+    }
+
+    async fn create_journal_draft(&self, params: CreateJournalDraftParams) -> Result<JournalEntry> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        if let Some(ref key) = params.idempotency_key {
+            let existing: Option<PgJournalRow> = sqlx::query_as(
+                "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
+                 FROM ovf_acc.journal_entry
+                 WHERE tenant_id=$1 AND company_code=$2 AND idempotency_key=$3
+                 FOR UPDATE",
+            )
+            .bind(params.tenant_id)
+            .bind(&params.company_code)
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(row) = existing {
+                let hydrated = Self::hydrate_journal(&mut tx, row).await?;
+                if hydrated.created_by == params.actor_id
+                    && hydrated.memo == params.memo
+                    && hydrated.lines == params.lines
+                {
+                    tx.commit().await?;
+                    return Ok(hydrated);
+                }
+                return Err(AccountingError::Conflict(
+                    "idempotency key already used with different journal payload".into(),
+                ));
+            }
+        }
+
+        Self::validate_accounts_tx(
+            &mut tx,
+            params.tenant_id,
+            &params.company_code,
+            &params.currency,
+            &params.lines,
+        )
+        .await?;
+
+        let id = Uuid::new_v4();
+        let row: PgJournalRow = sqlx::query_as(
+            "INSERT INTO ovf_acc.journal_entry (tenant_id, id, company_code, posting_date, currency, memo, status, version, idempotency_key, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, 'draft', 1, $7, $8)
+             RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
+        )
+        .bind(params.tenant_id)
+        .bind(id)
+        .bind(&params.company_code)
+        .bind(params.posting_date)
+        .bind(&params.currency)
+        .bind(&params.memo)
+        .bind(&params.idempotency_key)
+        .bind(&params.actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        for line in &params.lines {
+            sqlx::query(
+                "INSERT INTO ovf_acc.journal_line (tenant_id, journal_id, line_no, company_code, account_code, debit, credit, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(params.tenant_id)
+            .bind(id)
+            .bind(line.line_no)
+            .bind(&params.company_code)
+            .bind(&line.account_code)
+            .bind(line.debit)
+            .bind(line.credit)
+            .bind(&line.description)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        let entry = Self::hydrate_journal(&mut tx, row).await?;
+        tx.commit().await?;
+        Ok(entry)
+    }
+
+    async fn list_journals(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+    ) -> Result<Vec<JournalEntry>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgJournalRow> = sqlx::query_as(
+            "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
+             FROM ovf_acc.journal_entry
+             WHERE tenant_id=$1 AND company_code=$2
+             ORDER BY created_at DESC, id DESC
+             LIMIT 100",
+        )
+        .bind(tenant_id)
+        .bind(company_code)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(Self::hydrate_journal(&mut tx, row).await?);
+        }
+        tx.commit().await?;
+        Ok(out)
+    }
+
+    async fn read_journal(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        id: Uuid,
+    ) -> Result<JournalEntry> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row: Option<PgJournalRow> = sqlx::query_as(
+            "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
+             FROM ovf_acc.journal_entry
+             WHERE tenant_id=$1 AND company_code=$2 AND id=$3",
+        )
+        .bind(tenant_id)
+        .bind(company_code)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            return Err(AccountingError::NotFound);
+        };
+        let entry = Self::hydrate_journal(&mut tx, row).await?;
+        tx.commit().await?;
+        Ok(entry)
+    }
+
+    async fn post_journal(&self, params: PostJournalParams) -> Result<JournalEntry> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let row: Option<PgJournalRow> = sqlx::query_as(
+            "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
+             FROM ovf_acc.journal_entry
+             WHERE tenant_id=$1 AND company_code=$2 AND id=$3
+             FOR UPDATE",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.company_code)
+        .bind(params.journal_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            return Err(AccountingError::NotFound);
+        };
+        let current = Self::hydrate_journal(&mut tx, row).await?;
+        if current.status != JournalStatus::Draft {
+            return Err(AccountingError::Conflict(
+                "only draft journal entries can be posted".into(),
+            ));
+        }
+        if current.version != params.expected_version {
+            return Err(AccountingError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, current.version
+            )));
+        }
+
+        Self::validate_accounts_tx(
+            &mut tx,
+            params.tenant_id,
+            &params.company_code,
+            &current.currency,
+            &current.lines,
+        )
+        .await?;
+
+        let entry_no = Self::allocate_entry_no(
+            &mut tx,
+            params.tenant_id,
+            &params.company_code,
+            current.posting_date,
+        )
+        .await?;
+
+        let updated: PgJournalRow = sqlx::query_as(
+            "UPDATE ovf_acc.journal_entry
+             SET status='posted', entry_no=$4, version=version+1, posted_by=$5, posted_at=now()
+             WHERE tenant_id=$1 AND company_code=$2 AND id=$3
+             RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.company_code)
+        .bind(params.journal_id)
+        .bind(&entry_no)
+        .bind(&params.actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        for line in &current.lines {
+            sqlx::query(
+                "INSERT INTO ovf_acc.gl_entry (tenant_id, id, company_code, journal_id, entry_no, line_no, posting_date, account_code, currency, debit, credit, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            )
+            .bind(params.tenant_id)
+            .bind(Uuid::new_v4())
+            .bind(&params.company_code)
+            .bind(current.id)
+            .bind(&entry_no)
+            .bind(line.line_no)
+            .bind(current.posting_date)
+            .bind(&line.account_code)
+            .bind(&current.currency)
+            .bind(line.debit)
+            .bind(line.credit)
+            .bind(&line.description)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        sqlx::query(
+            "INSERT INTO ovf_acc.outbox (tenant_id, id, journal_id, event_type, payload)
+             VALUES ($1, $2, $3, 'accounting.journal_posted', $4)",
+        )
+        .bind(params.tenant_id)
+        .bind(Uuid::new_v4())
+        .bind(current.id)
+        .bind(json!({
+            "tenant_id": params.tenant_id,
+            "company_code": params.company_code,
+            "journal_id": current.id,
+            "entry_no": entry_no,
+            "posted_by": params.actor_id,
+        }))
+        .execute(&mut *tx)
+        .await?;
+
+        let hydrated = Self::hydrate_journal(&mut tx, updated).await?;
+        tx.commit().await?;
+        Ok(hydrated)
+    }
+
+    async fn reverse_journal(
+        &self,
+        params: ReverseJournalParams,
+    ) -> Result<(JournalEntry, JournalEntry)> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let row: Option<PgJournalRow> = sqlx::query_as(
+            "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
+             FROM ovf_acc.journal_entry
+             WHERE tenant_id=$1 AND company_code=$2 AND id=$3
+             FOR UPDATE",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.company_code)
+        .bind(params.journal_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            return Err(AccountingError::NotFound);
+        };
+        let original = Self::hydrate_journal(&mut tx, row).await?;
+        if original.status != JournalStatus::Posted {
+            return Err(AccountingError::Conflict(
+                "only posted journal entries can be reversed".into(),
+            ));
+        }
+        if original.version != params.expected_version {
+            return Err(AccountingError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, original.version
+            )));
+        }
+
+        let rev_id = Uuid::new_v4();
+        let rev_no = Self::allocate_entry_no(
+            &mut tx,
+            params.tenant_id,
+            &params.company_code,
+            params.reversal_date,
+        )
+        .await?;
+        let rev_memo = format!(
+            "Reversal of {}: {}",
+            original.entry_no.as_deref().unwrap_or(""),
+            params.reason
+        );
+
+        let rev_row: PgJournalRow = sqlx::query_as(
+            "INSERT INTO ovf_acc.journal_entry (tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, idempotency_key, reverses_id, created_by, posted_by, posted_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'posted', 1, $8, $9, $10, $10, now())
+             RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
+        )
+        .bind(params.tenant_id)
+        .bind(rev_id)
+        .bind(&params.company_code)
+        .bind(&rev_no)
+        .bind(params.reversal_date)
+        .bind(&original.currency)
+        .bind(&rev_memo)
+        .bind(&params.idempotency_key)
+        .bind(original.id)
+        .bind(&params.actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        for line in &original.lines {
+            // Swap debit <-> credit for exact mirror reversal
+            sqlx::query(
+                "INSERT INTO ovf_acc.journal_line (tenant_id, journal_id, line_no, company_code, account_code, debit, credit, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(params.tenant_id)
+            .bind(rev_id)
+            .bind(line.line_no)
+            .bind(&params.company_code)
+            .bind(&line.account_code)
+            .bind(line.credit)
+            .bind(line.debit)
+            .bind(&line.description)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO ovf_acc.gl_entry (tenant_id, id, company_code, journal_id, entry_no, line_no, posting_date, account_code, currency, debit, credit, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            )
+            .bind(params.tenant_id)
+            .bind(Uuid::new_v4())
+            .bind(&params.company_code)
+            .bind(rev_id)
+            .bind(&rev_no)
+            .bind(line.line_no)
+            .bind(params.reversal_date)
+            .bind(&line.account_code)
+            .bind(&original.currency)
+            .bind(line.credit)
+            .bind(line.debit)
+            .bind(Some(rev_memo.clone()))
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        let orig_updated: PgJournalRow = sqlx::query_as(
+            "UPDATE ovf_acc.journal_entry
+             SET status='reversed', reversed_by_id=$4, version=version+1
+             WHERE tenant_id=$1 AND company_code=$2 AND id=$3
+             RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.company_code)
+        .bind(original.id)
+        .bind(rev_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO ovf_acc.outbox (tenant_id, id, journal_id, event_type, payload)
+             VALUES ($1, $2, $3, 'accounting.journal_reversed', $4)",
+        )
+        .bind(params.tenant_id)
+        .bind(Uuid::new_v4())
+        .bind(original.id)
+        .bind(json!({
+            "tenant_id": params.tenant_id,
+            "company_code": params.company_code,
+            "original_journal_id": original.id,
+            "reversal_journal_id": rev_id,
+            "reversal_entry_no": rev_no,
+            "reason": params.reason,
+            "actor_id": params.actor_id,
+        }))
+        .execute(&mut *tx)
+        .await?;
+
+        let orig_hydrated = Self::hydrate_journal(&mut tx, orig_updated).await?;
+        let rev_hydrated = Self::hydrate_journal(&mut tx, rev_row).await?;
+        tx.commit().await?;
+        Ok((orig_hydrated, rev_hydrated))
+    }
+
+    async fn list_gl_entries(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        account_code: Option<&str>,
+        from_date: Option<NaiveDate>,
+        to_date: Option<NaiveDate>,
+    ) -> Result<Vec<GlEntry>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgGlRow> = sqlx::query_as(
+            "SELECT tenant_id, id, company_code, journal_id, entry_no, line_no, posting_date, account_code, currency, debit, credit, description, created_at
+             FROM ovf_acc.gl_entry
+             WHERE tenant_id=$1 AND company_code=$2
+               AND ($3::text IS NULL OR account_code=$3)
+               AND ($4::date IS NULL OR posting_date >= $4)
+               AND ($5::date IS NULL OR posting_date <= $5)
+             ORDER BY posting_date ASC, created_at ASC, line_no ASC",
+        )
+        .bind(tenant_id)
+        .bind(company_code)
+        .bind(account_code)
+        .bind(from_date)
+        .bind(to_date)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(GlEntry::from).collect())
+    }
+}
+
+/// Tenant-isolated in-memory Accounting store for tests and ephemeral local development.
+#[derive(Default)]
+struct MemoryAccState {
+    accounts: BTreeMap<(Uuid, String, String), Account>,
+    journals: BTreeMap<(Uuid, Uuid), JournalEntry>,
+    idempotency: BTreeMap<(Uuid, String, String), Uuid>,
+    counters: BTreeMap<(Uuid, String, String), i64>,
+    gl_entries: Vec<GlEntry>,
+}
+
+#[derive(Default)]
+pub struct MemoryAccountingStore {
+    state: RwLock<MemoryAccState>,
+}
+
+impl MemoryAccountingStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl AccountingStore for MemoryAccountingStore {
+    async fn create_account(&self, params: CreateAccountParams) -> Result<Account> {
+        let mut guard = self.state.write().await;
+        let key = (
+            params.tenant_id,
+            params.company_code.clone(),
+            params.code.clone(),
+        );
+        if guard.accounts.contains_key(&key) {
+            return Err(AccountingError::Conflict(format!(
+                "account '{}' already exists in company '{}'",
+                params.code, params.company_code
+            )));
+        }
+        let acct = Account {
+            tenant_id: params.tenant_id,
+            company_code: params.company_code,
+            code: params.code,
+            name: params.name,
+            account_type: params.account_type,
+            currency: params.currency,
+            is_active: true,
+            created_at: Utc::now(),
+        };
+        guard.accounts.insert(key, acct.clone());
+        Ok(acct)
+    }
+
+    async fn list_accounts(&self, tenant_id: Uuid, company_code: &str) -> Result<Vec<Account>> {
+        let guard = self.state.read().await;
+        Ok(guard
+            .accounts
+            .values()
+            .filter(|a| a.tenant_id == tenant_id && a.company_code == company_code)
+            .cloned()
+            .collect())
+    }
+
+    async fn create_journal_draft(&self, params: CreateJournalDraftParams) -> Result<JournalEntry> {
+        let mut guard = self.state.write().await;
+        if let Some(ref key) = params.idempotency_key {
+            let ikey = (params.tenant_id, params.company_code.clone(), key.clone());
+            if let Some(&existing_id) = guard.idempotency.get(&ikey) {
+                if let Some(existing) = guard.journals.get(&(params.tenant_id, existing_id)) {
+                    if existing.created_by == params.actor_id
+                        && existing.memo == params.memo
+                        && existing.lines == params.lines
+                    {
+                        return Ok(existing.clone());
+                    }
+                    return Err(AccountingError::Conflict(
+                        "idempotency key already used with different journal payload".into(),
+                    ));
+                }
+            }
+        }
+
+        for line in &params.lines {
+            let Some(acct) = guard.accounts.get(&(
+                params.tenant_id,
+                params.company_code.clone(),
+                line.account_code.clone(),
+            )) else {
+                return Err(AccountingError::Validation(format!(
+                    "unknown account '{}' in company '{}'",
+                    line.account_code, params.company_code
+                )));
+            };
+            if !acct.is_active {
+                return Err(AccountingError::Validation(format!(
+                    "account '{}' is inactive",
+                    line.account_code
+                )));
+            }
+            if acct.currency != params.currency {
+                return Err(AccountingError::Validation(format!(
+                    "account '{}' currency '{}' does not match journal currency '{}'",
+                    line.account_code, acct.currency, params.currency
+                )));
+            }
+        }
+
+        let id = Uuid::new_v4();
+        let entry = JournalEntry {
+            tenant_id: params.tenant_id,
+            id,
+            company_code: params.company_code.clone(),
+            entry_no: None,
+            posting_date: params.posting_date,
+            currency: params.currency,
+            memo: params.memo,
+            status: JournalStatus::Draft,
+            version: 1,
+            reverses_id: None,
+            reversed_by_id: None,
+            created_by: params.actor_id,
+            posted_by: None,
+            created_at: Utc::now(),
+            posted_at: None,
+            lines: params.lines,
+        };
+        if let Some(ref key) = params.idempotency_key {
+            guard
+                .idempotency
+                .insert((params.tenant_id, params.company_code, key.clone()), id);
+        }
+        guard.journals.insert((params.tenant_id, id), entry.clone());
+        Ok(entry)
+    }
+
+    async fn list_journals(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+    ) -> Result<Vec<JournalEntry>> {
+        let guard = self.state.read().await;
+        let mut items: Vec<JournalEntry> = guard
+            .journals
+            .values()
+            .filter(|j| j.tenant_id == tenant_id && j.company_code == company_code)
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        Ok(items)
+    }
+
+    async fn read_journal(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        id: Uuid,
+    ) -> Result<JournalEntry> {
+        let guard = self.state.read().await;
+        let Some(entry) = guard.journals.get(&(tenant_id, id)) else {
+            return Err(AccountingError::NotFound);
+        };
+        if entry.company_code != company_code {
+            return Err(AccountingError::NotFound);
+        }
+        Ok(entry.clone())
+    }
+
+    async fn post_journal(&self, params: PostJournalParams) -> Result<JournalEntry> {
+        let mut guard = self.state.write().await;
+        let Some(existing) = guard
+            .journals
+            .get(&(params.tenant_id, params.journal_id))
+            .cloned()
+        else {
+            return Err(AccountingError::NotFound);
+        };
+        if existing.company_code != params.company_code {
+            return Err(AccountingError::NotFound);
+        }
+        if existing.status != JournalStatus::Draft {
+            return Err(AccountingError::Conflict(
+                "only draft journal entries can be posted".into(),
+            ));
+        }
+        if existing.version != params.expected_version {
+            return Err(AccountingError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, existing.version
+            )));
+        }
+
+        let series_key = format!("JE-{:04}-", existing.posting_date.year());
+        let counter = guard
+            .counters
+            .entry((params.tenant_id, params.company_code.clone(), series_key.clone()))
+            .or_insert(0);
+        *counter += 1;
+        let entry_no = format!("{series_key}{:04}", *counter);
+
+        let now = Utc::now();
+        let mut posted = existing;
+        posted.status = JournalStatus::Posted;
+        posted.entry_no = Some(entry_no.clone());
+        posted.version += 1;
+        posted.posted_by = Some(params.actor_id);
+        posted.posted_at = Some(now);
+
+        for line in &posted.lines {
+            guard.gl_entries.push(GlEntry {
+                tenant_id: params.tenant_id,
+                id: Uuid::new_v4(),
+                company_code: params.company_code.clone(),
+                journal_id: posted.id,
+                entry_no: entry_no.clone(),
+                line_no: line.line_no,
+                posting_date: posted.posting_date,
+                account_code: line.account_code.clone(),
+                currency: posted.currency.clone(),
+                debit: line.debit,
+                credit: line.credit,
+                description: line.description.clone(),
+                created_at: now,
+            });
+        }
+        guard
+            .journals
+            .insert((params.tenant_id, posted.id), posted.clone());
+        Ok(posted)
+    }
+
+    async fn reverse_journal(
+        &self,
+        params: ReverseJournalParams,
+    ) -> Result<(JournalEntry, JournalEntry)> {
+        let mut guard = self.state.write().await;
+        let Some(original) = guard
+            .journals
+            .get(&(params.tenant_id, params.journal_id))
+            .cloned()
+        else {
+            return Err(AccountingError::NotFound);
+        };
+        if original.company_code != params.company_code {
+            return Err(AccountingError::NotFound);
+        }
+        if original.status != JournalStatus::Posted {
+            return Err(AccountingError::Conflict(
+                "only posted journal entries can be reversed".into(),
+            ));
+        }
+        if original.version != params.expected_version {
+            return Err(AccountingError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, original.version
+            )));
+        }
+
+        let series_key = format!("JE-{:04}-", params.reversal_date.year());
+        let counter = guard
+            .counters
+            .entry((params.tenant_id, params.company_code.clone(), series_key.clone()))
+            .or_insert(0);
+        *counter += 1;
+        let rev_no = format!("{series_key}{:04}", *counter);
+
+        let now = Utc::now();
+        let rev_id = Uuid::new_v4();
+        let rev_memo = format!(
+            "Reversal of {}: {}",
+            original.entry_no.as_deref().unwrap_or(""),
+            params.reason
+        );
+        let rev_lines: Vec<JournalLine> = original
+            .lines
+            .iter()
+            .map(|l| JournalLine {
+                line_no: l.line_no,
+                account_code: l.account_code.clone(),
+                debit: l.credit,
+                credit: l.debit,
+                description: l.description.clone(),
+            })
+            .collect();
+
+        let reversal = JournalEntry {
+            tenant_id: params.tenant_id,
+            id: rev_id,
+            company_code: params.company_code.clone(),
+            entry_no: Some(rev_no.clone()),
+            posting_date: params.reversal_date,
+            currency: original.currency.clone(),
+            memo: rev_memo.clone(),
+            status: JournalStatus::Posted,
+            version: 1,
+            reverses_id: Some(original.id),
+            reversed_by_id: None,
+            created_by: params.actor_id.clone(),
+            posted_by: Some(params.actor_id),
+            created_at: now,
+            posted_at: Some(now),
+            lines: rev_lines.clone(),
+        };
+
+        for line in &rev_lines {
+            guard.gl_entries.push(GlEntry {
+                tenant_id: params.tenant_id,
+                id: Uuid::new_v4(),
+                company_code: params.company_code.clone(),
+                journal_id: rev_id,
+                entry_no: rev_no.clone(),
+                line_no: line.line_no,
+                posting_date: params.reversal_date,
+                account_code: line.account_code.clone(),
+                currency: reversal.currency.clone(),
+                debit: line.debit,
+                credit: line.credit,
+                description: Some(rev_memo.clone()),
+                created_at: now,
+            });
+        }
+
+        let mut updated_original = original;
+        updated_original.status = JournalStatus::Reversed;
+        updated_original.reversed_by_id = Some(rev_id);
+        updated_original.version += 1;
+
+        guard
+            .journals
+            .insert((params.tenant_id, updated_original.id), updated_original.clone());
+        guard
+            .journals
+            .insert((params.tenant_id, rev_id), reversal.clone());
+
+        Ok((updated_original, reversal))
+    }
+
+    async fn list_gl_entries(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        account_code: Option<&str>,
+        from_date: Option<NaiveDate>,
+        to_date: Option<NaiveDate>,
+    ) -> Result<Vec<GlEntry>> {
+        let guard = self.state.read().await;
+        let mut entries: Vec<GlEntry> = guard
+            .gl_entries
+            .iter()
+            .filter(|e| {
+                e.tenant_id == tenant_id
+                    && e.company_code == company_code
+                    && account_code.is_none_or(|c| e.account_code == c)
+                    && from_date.is_none_or(|from| e.posting_date >= from)
+                    && to_date.is_none_or(|to| e.posting_date <= to)
+            })
+            .cloned()
+            .collect();
+        entries.sort_by(|a, b| {
+            a.posting_date
+                .cmp(&b.posting_date)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+                .then_with(|| a.line_no.cmp(&b.line_no))
+        });
+        Ok(entries)
+    }
+}

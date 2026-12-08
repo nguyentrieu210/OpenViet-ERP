@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust Clippy & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Workspace tests
+        run: cargo test --workspace
+
+  postgres-rls:
+    name: Live PostgreSQL 17 Accounting RLS Integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci_admin_password
+          POSTGRES_DB: openviet_erp
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Create NOBYPASSRLS application role
+        env:
+          PGPASSWORD: ci_admin_password
+        run: |
+          psql -h 127.0.0.1 -U postgres -d openviet_erp -c "CREATE ROLE ovf_app LOGIN PASSWORD 'ci_app_password' NOSUPERUSER NOBYPASSRLS;"
+          psql -h 127.0.0.1 -U postgres -d openviet_erp -c "GRANT CREATE ON DATABASE openviet_erp TO ovf_app;"
+          psql -h 127.0.0.1 -U postgres -d openviet_erp -c "GRANT USAGE, CREATE ON SCHEMA public TO ovf_app;"
+      - name: Run PostgreSQL Accounting RLS integration tests
+        env:
+          DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_erp
+        run: cargo test -p ovf-accounting --test postgres_rls -- --ignored
+
+  web:
+    name: ERP Web Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: corepack pnpm typecheck
+      - name: Production build
+        run: corepack pnpm build
+

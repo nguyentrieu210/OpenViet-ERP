@@ -1,0 +1,10 @@
+{
+  "name": "openviet-erp",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "corepack pnpm --filter @openviet-erp/web dev",
+    "build": "corepack pnpm --filter @openviet-erp/web build",
+    "typecheck": "corepack pnpm --filter @openviet-erp/web typecheck"
+  }
+}

@@ -1,0 +1,27 @@
+# Isolated local development only. Never use these service names/ports for production.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD}
+      POSTGRES_DB: openviet_framework
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - erp-pg:/var/lib/postgresql/data
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:56379:6379"
+  temporal:
+    image: temporalio/temporal:latest
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    ports:
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:8233:8233"
+    volumes:
+      - erp-temporal:/data
+volumes:
+  erp-pg:
+  erp-temporal:
