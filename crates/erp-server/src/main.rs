@@ -16,9 +16,10 @@ use ovf_engine::{
     CedarAuthorizer, DocumentService, MemoryDocumentStore, PgDocumentStore, TokenVerifier,
 };
 use ovf_server::{
-    build_plugin_runtime, build_registry_with_manifests, build_router as build_framework_router,
-    init_verifier, verify_bearer_header, ApiError, AppState, DocumentRuntime, VALIDATE_BODY_LIMIT,
-    WRITE_BODY_LIMIT,
+    bind_addr_from_env, build_plugin_runtime, build_registry_with_manifests,
+    build_router as build_framework_router, init_blob_store, init_verifier,
+    maybe_spawn_outbox_worker, runtime_mode_from_env, shutdown_signal, verify_bearer_header,
+    ApiError, AppState, DocumentRuntime, VALIDATE_BODY_LIMIT, WRITE_BODY_LIMIT,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -328,13 +329,25 @@ async fn init_runtimes(
     };
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
     let acc_authz = Arc::new(AccountingAuthorizer::new()?);
+    let (blobs, _blob_backend) = init_blob_store()?;
 
-    if let Ok(db_url) = env::var("DATABASE_URL") {
+    let db_url = env::var("DATABASE_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Some(db_url) = db_url {
         let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
         let acc_store = Arc::new(PgAccountingStore::connect(&db_url).await?);
+        if env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1") {
+            doc_store.migrate().await?;
+            acc_store.migrate().await?;
+        }
         return Ok((
             Some(DocumentRuntime {
-                service: Arc::new(DocumentService::new(registry, doc_authz, doc_store)),
+                service: Arc::new(
+                    DocumentService::new(registry, doc_authz, doc_store).with_blobs(blobs),
+                ),
                 verifier: verifier.clone(),
                 backend: "postgres",
                 auth_mode,
@@ -352,11 +365,10 @@ async fn init_runtimes(
         );
         return Ok((
             Some(DocumentRuntime {
-                service: Arc::new(DocumentService::new(
-                    registry,
-                    doc_authz,
-                    Arc::new(MemoryDocumentStore::new()),
-                )),
+                service: Arc::new(
+                    DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
+                        .with_blobs(blobs),
+                ),
                 verifier: verifier.clone(),
                 backend: "memory",
                 auth_mode,
@@ -382,6 +394,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backend = documents.as_ref().map_or("disabled", |d| d.backend);
     let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
 
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let worker_handle = documents
+        .as_ref()
+        .and_then(|d| maybe_spawn_outbox_worker(d.service.clone(), shutdown_rx));
+
     let app = build_erp_router(
         AppState {
             platform: "OpenVietERP",
@@ -394,11 +411,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
+    let bind_addr = bind_addr_from_env();
+    let mode = runtime_mode_from_env();
+    let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
     println!(
-        "OpenVietERP dev API (powered by OpenViet-Framework): http://127.0.0.1:8080 (storage: {backend}, auth: {auth_mode})"
+        "OpenVietERP API ({mode}, powered by OpenViet-Framework): http://{bind_addr} (storage: {backend}, auth: {auth_mode})"
     );
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            let _ = shutdown_tx.send(true);
+        })
+        .await?;
+    if let Some(handle) = worker_handle {
+        let _ = handle.await;
+    }
     Ok(())
 }
 

@@ -10,7 +10,7 @@ ovf-plugins.workspace = true
 ovf-server.workspace = true
 ovf-accounting = { path = "../accounting" }
 axum.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 serde.workspace = true
 serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["serde"] }

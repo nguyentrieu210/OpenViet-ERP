@@ -1,0 +1,99 @@
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-openviet_erp}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD}
+    volumes:
+      - erp-pg-data:/var/lib/postgresql/data
+      - ./init-rls-role.sh:/docker-entrypoint-initdb.d/01-init-rls-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${POSTGRES_DB:-openviet_erp}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+    volumes:
+      - erp-minio-data:/data
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD}; do sleep 2; done;
+      mc mb --ignore-existing local/${OVF_S3_BUCKET:-erp-blobs};
+      exit 0;
+      "
+
+  api:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      OVF_ENV: production
+      OVF_BIND_ADDR: 0.0.0.0:8080
+      OVF_AUTO_MIGRATE: "1"
+      DATABASE_URL: postgres://ovf_app:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-openviet_erp}
+      OVF_AUTH_SECRET: ${OVF_AUTH_SECRET:-}
+      OVF_OIDC_JWKS_URL: ${OVF_OIDC_JWKS_URL:-}
+      OVF_OIDC_ISSUER: ${OVF_OIDC_ISSUER:-}
+      OVF_OIDC_AUDIENCE: ${OVF_OIDC_AUDIENCE:-ovf-api}
+      OVF_S3_ENDPOINT: http://minio:9000
+      OVF_S3_BUCKET: ${OVF_S3_BUCKET:-erp-blobs}
+      OVF_S3_REGION: ${OVF_S3_REGION:-us-east-1}
+      OVF_S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      OVF_S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      OVF_OUTBOX_WORKER: ${OVF_OUTBOX_WORKER:-1}
+      OVF_OUTBOX_POLL_SECS: ${OVF_OUTBOX_POLL_SECS:-5}
+
+  web:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      OVF_SITE_ADDRESS: ${OVF_SITE_ADDRESS:-:80}
+    ports:
+      - "${OVF_HTTP_PORT:-8089}:80"
+      - "443:443"
+    volumes:
+      - erp-caddy-data:/data
+      - erp-caddy-config:/config
+
+  rauthy:
+    image: ghcr.io/sebadob/rauthy:0.28.4
+    profiles: ["oidc"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8082:8080"
+
+volumes:
+  erp-pg-data:
+  erp-minio-data:
+  erp-caddy-data:
+  erp-caddy-config:

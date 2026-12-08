@@ -1,0 +1,8 @@
+.git
+.github
+target
+node_modules
+apps/web/dist
+.env
+deploy/prod/.env
+*.log

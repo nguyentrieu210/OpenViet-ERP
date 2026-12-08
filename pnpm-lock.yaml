@@ -181,8 +181,8 @@ importers:
         specifier: 2.66.19
         version: 2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@openviet-framework/workbench':
-        specifier: github:nguyentrieu210/OpenViet-Framework#v0.3.0&path:packages/workbench
-        version: https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/c0addad7cddafe7b561209971c28ed93c426dcec#path:packages/workbench(@arco-design/web-react@2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview-react@8.11.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview@8.11.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: github:nguyentrieu210/OpenViet-Framework#v0.4.0&path:packages/workbench
+        version: https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/78216ec3341c2b63b3f1db08fceed94f5945eae3#path:packages/workbench(@arco-design/web-react@2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview-react@8.11.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview@8.11.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       dockview:
         specifier: 8.11.0
         version: 8.11.0
@@ -380,8 +380,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@openviet-framework/workbench@https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/c0addad7cddafe7b561209971c28ed93c426dcec#path:packages/workbench':
-    resolution: {gitHosted: true, integrity: sha512-7y+tof0iTUHMeKLIrf1Uvsv9Agc13TFwGMGlDI1bCS0kCBw94Z86nXbvgFT7TT2RaJcWtkDcM48ToaXMjcAXKw==, path: packages/workbench, tarball: https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/c0addad7cddafe7b561209971c28ed93c426dcec}
+  '@openviet-framework/workbench@https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/78216ec3341c2b63b3f1db08fceed94f5945eae3#path:packages/workbench':
+    resolution: {gitHosted: true, integrity: sha512-ZUHeiz6muHQj0VwIC8Ejm8/1FnnQ0THy+0iBVBJPH0wBv4rxUkgcAF+gy6MDxJmLuKtGqwh+jqpqT9qBArOQuw==, path: packages/workbench, tarball: https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/78216ec3341c2b63b3f1db08fceed94f5945eae3}
     version: 0.1.0
     peerDependencies:
       '@arco-design/web-react': '>=2.66.0'
@@ -892,7 +892,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@openviet-framework/workbench@https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/c0addad7cddafe7b561209971c28ed93c426dcec#path:packages/workbench(@arco-design/web-react@2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview-react@8.11.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview@8.11.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@openviet-framework/workbench@https://codeload.github.com/nguyentrieu210/OpenViet-Framework/tar.gz/78216ec3341c2b63b3f1db08fceed94f5945eae3#path:packages/workbench(@arco-design/web-react@2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview-react@8.11.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(dockview@8.11.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@arco-design/web-react': 2.66.19(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       dockview: 8.11.0

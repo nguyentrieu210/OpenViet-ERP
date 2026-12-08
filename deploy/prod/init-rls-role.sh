@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
+    CREATE ROLE ovf_app LOGIN PASSWORD '${POSTGRES_APP_PASSWORD}' NOSUPERUSER NOBYPASSRLS;
+    GRANT CREATE ON DATABASE ${POSTGRES_DB} TO ovf_app;
+    GRANT USAGE, CREATE ON SCHEMA public TO ovf_app;
+EOSQL
