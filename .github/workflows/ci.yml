@@ -72,4 +72,15 @@ jobs:
         run: corepack pnpm typecheck
       - name: Production build
         run: corepack pnpm build
+      - name: Validate ERP production Compose stacks
+        env:
+          POSTGRES_ADMIN_PASSWORD: ci_admin_password
+          POSTGRES_APP_PASSWORD: ci_app_password
+          MINIO_ROOT_USER: ci_minio_root
+          MINIO_ROOT_PASSWORD: ci_minio_password
+          OVF_S3_ACCESS_KEY_ID: ci_s3_app
+          OVF_S3_SECRET_ACCESS_KEY: ci_s3_secret
+        run: |
+          docker compose -f deploy/prod/compose.yaml config --quiet
+          docker compose -f deploy/prod/compose.ghcr.yaml --profile backup --profile oidc config --quiet
 
