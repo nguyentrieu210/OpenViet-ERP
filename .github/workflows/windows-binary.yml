@@ -1,0 +1,51 @@
+name: Build Windows Server Binary (Zero Local Compile)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build OpenViet-ERP Windows x64 Bundle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Build ERP Web UI (dist)
+        run: corepack pnpm install --frozen-lockfile && corepack pnpm build
+      - uses: Swatinem/rust-cache@v2
+      - name: Build ovf-erp-server.exe (release)
+        run: cargo build --release -p ovf-erp-server --bin ovf-erp-server
+      - name: Package Windows runtime bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win/web | Out-Null
+          Copy-Item target/release/ovf-erp-server.exe dist-win/ovf-erp-server.exe
+          Copy-Item -Recurse modules dist-win/modules
+          Copy-Item -Recurse apps/web/dist/* dist-win/web/
+          Compress-Archive -Path dist-win/* -DestinationPath openviet-erp-windows-x64.zip -Force
+          Get-Item openviet-erp-windows-x64.zip | Select-Object Name, Length
+      - name: Upload Windows runtime bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openviet-erp-windows-x64
+          path: openviet-erp-windows-x64.zip
+      - name: Attach Windows runtime bundle to GitHub Release (tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" openviet-erp-windows-x64.zip -R "${GITHUB_REPOSITORY}" --clobber
+          fi
