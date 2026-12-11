@@ -84,6 +84,8 @@ services:
       OVF_ENV: production
       OVF_BIND_ADDR: 0.0.0.0:8080
       OVF_AUTO_MIGRATE: "1"
+      ERP_GIS_ORIGIN: ${ERP_GIS_ORIGIN:-}
+      ERP_GIS_PROJECTS: ${ERP_GIS_PROJECTS:-}
       DATABASE_URL: postgres://ovf_app:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-openviet_erp}
       OVF_AUTH_SECRET: ${OVF_AUTH_SECRET:-}
       OVF_ALLOW_HS256_IN_PROD: ${OVF_ALLOW_HS256_IN_PROD:-0}

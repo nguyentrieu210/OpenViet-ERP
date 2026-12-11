@@ -1,3 +1,5 @@
+mod gis_reference;
+
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -321,11 +323,17 @@ fn build_erp_router(fw_state: AppState, acc_state: AccountingState) -> Router {
     build_framework_router(fw_state).merge(build_accounting_router(acc_state))
 }
 
+struct ErpRuntimes {
+    documents: Option<DocumentRuntime>,
+    accounting: Option<AccountingRuntime>,
+    gis: Option<Arc<gis_reference::Runtime>>,
+}
+
 async fn init_runtimes(
     registry: Arc<AppRegistry>,
-) -> Result<(Option<DocumentRuntime>, Option<AccountingRuntime>), Box<dyn std::error::Error>> {
+) -> Result<ErpRuntimes, Box<dyn std::error::Error>> {
     let Some((verifier, auth_mode)) = init_verifier()? else {
-        return Ok((None, None));
+        return Ok(ErpRuntimes { documents: None, accounting: None, gis: None });
     };
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
     let acc_authz = Arc::new(AccountingAuthorizer::new()?);
@@ -339,32 +347,36 @@ async fn init_runtimes(
     if let Some(db_url) = db_url {
         let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
         let acc_store = Arc::new(PgAccountingStore::connect(&db_url).await?);
-        if env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1") {
+        let migrate = env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1");
+        if migrate {
             doc_store.migrate().await?;
             acc_store.migrate().await?;
         }
-        return Ok((
-            Some(DocumentRuntime {
-                service: Arc::new(
-                    DocumentService::new(registry, doc_authz, doc_store).with_blobs(blobs),
-                ),
-                verifier: verifier.clone(),
-                backend: "postgres",
-                auth_mode,
-            }),
-            Some(AccountingRuntime {
+        let documents = DocumentRuntime {
+            service: Arc::new(
+                DocumentService::new(registry, doc_authz.clone(), doc_store.clone()).with_blobs(blobs),
+            ),
+            verifier: verifier.clone(),
+            backend: "postgres",
+            auth_mode,
+        };
+        let gis = gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?;
+        return Ok(ErpRuntimes {
+            documents: Some(documents),
+            accounting: Some(AccountingRuntime {
                 service: Arc::new(AccountingService::new(acc_authz, acc_store)),
                 verifier,
             }),
-        ));
+            gis,
+        });
     }
 
     if env::var("OVF_DEV_MEMORY_STORE").as_deref() == Ok("1") {
         eprintln!(
             "WARNING: OVF_DEV_MEMORY_STORE=1 enabled — ERP documents and accounting ledger are stored in ephemeral memory only."
         );
-        return Ok((
-            Some(DocumentRuntime {
+        return Ok(ErpRuntimes {
+            documents: Some(DocumentRuntime {
                 service: Arc::new(
                     DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
                         .with_blobs(blobs),
@@ -373,24 +385,25 @@ async fn init_runtimes(
                 backend: "memory",
                 auth_mode,
             }),
-            Some(AccountingRuntime {
+            accounting: Some(AccountingRuntime {
                 service: Arc::new(AccountingService::new(
                     acc_authz,
                     Arc::new(MemoryAccountingStore::new()),
                 )),
                 verifier,
             }),
-        ));
+            gis: None,
+        });
     }
 
-    Ok((None, None))
+    Ok(ErpRuntimes { documents: None, accounting: None, gis: None })
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry = Arc::new(build_erp_registry()?);
     let plugins = Arc::new(build_plugin_runtime()?);
-    let (documents, accounting) = init_runtimes(registry.clone()).await?;
+    let ErpRuntimes { documents, accounting, gis } = init_runtimes(registry.clone()).await?;
     let backend = documents.as_ref().map_or("disabled", |d| d.backend);
     let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
 
@@ -409,7 +422,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         AccountingState {
             runtime: accounting,
         },
-    );
+    ).merge(gis_reference::router(gis));
 
     let bind_addr = bind_addr_from_env();
     let mode = runtime_mode_from_env();

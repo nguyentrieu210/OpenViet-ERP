@@ -25,5 +25,7 @@ See [docs/local-dev.md](docs/local-dev.md) for PostgreSQL 17 RLS, OIDC JWKS, and
 
 ## Specifications
 
+See [GIS survey expense references](docs/gis-expense-reference.md) for the optional pilot that links a saved ExpenseClaim to a mapped OpenVietGIS project.
+
 See [specs/README.md](specs/README.md) for ERP domain specifications ([SPEC 010](specs/010-accounting-and-finance/spec.md), [SPEC 021](specs/021-p0-enterprise-runtime/spec.md)). Core framework specifications (SPEC 001–009, 019, 022) live in `OpenViet-Framework`.
 

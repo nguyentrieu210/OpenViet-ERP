@@ -7,9 +7,13 @@ pg="$scope-postgres"
 api="$scope-api"
 restored_api="$scope-restored"
 web="$scope-web"
+tenant_a=11111111-1111-4111-8111-111111111111
+tenant_b=22222222-2222-4222-8222-222222222222
 admin_password="$(openssl rand -hex 24)"
 app_password="$(openssl rand -hex 24)"
 export OVF_AUTH_SECRET="$(openssl rand -hex 32)"
+export ERP_GIS_ORIGIN=https://gis.example.org
+export ERP_GIS_PROJECTS='[{"tenant_id":"11111111-1111-4111-8111-111111111111","project":{"reference":{"version":1,"organization_id":"33333333-3333-4333-8333-333333333333","project_id":"44444444-4444-4444-8444-444444444444"},"label":"Survey pilot"}}]'
 
 cleanup() {
   local status=$?
@@ -40,6 +44,7 @@ start_api() {
   local name=$1 alias=$2 database=$3 migrate=$4
   docker run -d --name "$name" --network "$scope" --network-alias "$alias" \
     -p 127.0.0.1::8080 -e OVF_ENV=development -e OVF_AUTH_SECRET -e "OVF_AUTO_MIGRATE=$migrate" \
+    -e ERP_GIS_ORIGIN -e ERP_GIS_PROJECTS \
     -e "DATABASE_URL=postgres://ovf_app:$app_password@postgres:5432/$database" "${ERP_API_IMAGE:-erp-api:ci}" >/dev/null
 }
 
@@ -57,12 +62,13 @@ docker run -d --name "$web" --network "$scope" -p 127.0.0.1::80 \
   -e OVF_SITE_ADDRESS=:80 "${ERP_WEB_IMAGE:-erp-web:ci}" >/dev/null
 export OVF_STAGING_URL="http://$(docker port "$web" 80/tcp)"
 wait_for_http "$OVF_STAGING_URL"
-tenant_a=11111111-1111-4111-8111-111111111111
-tenant_b=22222222-2222-4222-8222-222222222222
 export OVF_TENANT_A_TOKEN="$(node scripts/mint-dev-jwt.mjs "$tenant_a" staging-admin admin 900)"
 export OVF_TENANT_B_TOKEN="$(node scripts/mint-dev-jwt.mjs "$tenant_b" staging-other admin 900)"
 export OVF_APPROVER_TOKEN="$(node scripts/mint-dev-jwt.mjs "$tenant_a" staging-approver approver 900)"
+export ERP_GIS_VIEWER_TOKEN="$(node scripts/mint-dev-jwt.mjs "$tenant_a" staging-viewer viewer 900)"
 node scripts/accounting-staging-uat.mjs seed
+ERP_GIS_TEST_EXPENSE_ID="$(node scripts/gis-reference-staging-uat.mjs seed)"
+export ERP_GIS_TEST_EXPENSE_ID
 
 source_dsn="postgresql://postgres@/openviet_erp"
 restore_dsn="postgresql://postgres@/erp_restored"
@@ -129,4 +135,5 @@ start_api "$restored_api" restored-api erp_restored 0
 export OVF_STAGING_URL="http://$(docker port "$restored_api" 8080/tcp)"
 wait_for_http "$OVF_STAGING_URL"
 node scripts/accounting-staging-uat.mjs restored
+node scripts/gis-reference-staging-uat.mjs restored
 echo 'PASS: restored ERP read reports with its regular application role and preserved tenant isolation'
