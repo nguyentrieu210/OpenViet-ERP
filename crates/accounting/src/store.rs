@@ -50,6 +50,21 @@ pub struct ReverseJournalParams {
     pub idempotency_key: Option<String>,
 }
 
+fn validate_reversal_date(posting_date: NaiveDate, reversal_date: NaiveDate) -> Result<()> {
+    if reversal_date < posting_date {
+        return Err(AccountingError::Validation(
+            "reversal date cannot precede the original posting date".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub struct AccountLedgerData {
+    pub account: Account,
+    pub opening_balance: Decimal,
+    pub entries: Vec<GlEntry>,
+}
+
 #[async_trait]
 pub trait AccountingStore: Send + Sync {
     async fn create_account(&self, params: CreateAccountParams) -> Result<Account>;
@@ -75,6 +90,14 @@ pub trait AccountingStore: Send + Sync {
         from_date: Option<NaiveDate>,
         to_date: Option<NaiveDate>,
     ) -> Result<Vec<GlEntry>>;
+    async fn account_ledger_data(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        account_code: &str,
+        from_date: Option<NaiveDate>,
+        to_date: Option<NaiveDate>,
+    ) -> Result<AccountLedgerData>;
 }
 
 #[derive(sqlx::FromRow)]
@@ -204,11 +227,43 @@ impl PgAccountingStore {
 
     async fn scoped(&self, tenant_id: Uuid) -> Result<Transaction<'_, Postgres>> {
         let mut tx = self.pool.begin().await?;
+        Self::set_tenant(&mut tx, tenant_id).await?;
+        Ok(tx)
+    }
+
+    async fn set_tenant(tx: &mut Transaction<'_, Postgres>, tenant_id: Uuid) -> Result<()> {
         sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
             .bind(tenant_id.to_string())
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
-        Ok(tx)
+        Ok(())
+    }
+
+    async fn fetch_gl_entries(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        company_code: &str,
+        account_code: Option<&str>,
+        from_date: Option<NaiveDate>,
+        to_date: Option<NaiveDate>,
+    ) -> Result<Vec<GlEntry>> {
+        let rows: Vec<PgGlRow> = sqlx::query_as(
+            "SELECT tenant_id, id, company_code, journal_id, entry_no, line_no, posting_date, account_code, currency, debit, credit, description, created_at
+             FROM ovf_acc.gl_entry
+             WHERE tenant_id=$1 AND company_code=$2
+               AND ($3::text IS NULL OR account_code=$3)
+               AND ($4::date IS NULL OR posting_date >= $4)
+               AND ($5::date IS NULL OR posting_date <= $5)
+             ORDER BY posting_date ASC, created_at ASC, entry_no ASC, line_no ASC, id ASC",
+        )
+        .bind(tenant_id)
+        .bind(company_code)
+        .bind(account_code)
+        .bind(from_date)
+        .bind(to_date)
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(rows.into_iter().map(GlEntry::from).collect())
     }
 
     async fn allocate_entry_no(
@@ -624,6 +679,7 @@ impl AccountingStore for PgAccountingStore {
             )));
         }
 
+        validate_reversal_date(original.posting_date, params.reversal_date)?;
         let rev_id = Uuid::new_v4();
         let rev_no = Self::allocate_entry_no(
             &mut tx,
@@ -740,24 +796,75 @@ impl AccountingStore for PgAccountingStore {
         to_date: Option<NaiveDate>,
     ) -> Result<Vec<GlEntry>> {
         let mut tx = self.scoped(tenant_id).await?;
-        let rows: Vec<PgGlRow> = sqlx::query_as(
-            "SELECT tenant_id, id, company_code, journal_id, entry_no, line_no, posting_date, account_code, currency, debit, credit, description, created_at
-             FROM ovf_acc.gl_entry
-             WHERE tenant_id=$1 AND company_code=$2
-               AND ($3::text IS NULL OR account_code=$3)
-               AND ($4::date IS NULL OR posting_date >= $4)
-               AND ($5::date IS NULL OR posting_date <= $5)
-             ORDER BY posting_date ASC, created_at ASC, line_no ASC",
+        let entries = Self::fetch_gl_entries(
+            &mut tx,
+            tenant_id,
+            company_code,
+            account_code,
+            from_date,
+            to_date,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(entries)
+    }
+
+    async fn account_ledger_data(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        account_code: &str,
+        from_date: Option<NaiveDate>,
+        to_date: Option<NaiveDate>,
+    ) -> Result<AccountLedgerData> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        Self::set_tenant(&mut tx, tenant_id).await?;
+
+        let account = sqlx::query_as::<_, PgAccountRow>(
+            "SELECT tenant_id, company_code, code, name, account_type, currency, is_active, created_at
+             FROM ovf_acc.account WHERE tenant_id=$1 AND company_code=$2 AND code=$3",
         )
         .bind(tenant_id)
         .bind(company_code)
         .bind(account_code)
-        .bind(from_date)
-        .bind(to_date)
-        .fetch_all(&mut *tx)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AccountingError::NotFound)?
+        .try_into()?;
+        let opening_balance = match from_date {
+            Some(date) => {
+                sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(debit - credit), 0)
+                     FROM ovf_acc.gl_entry
+                     WHERE tenant_id=$1 AND company_code=$2 AND account_code=$3 AND posting_date < $4",
+                )
+                .bind(tenant_id)
+                .bind(company_code)
+                .bind(account_code)
+                .bind(date)
+                .fetch_one(&mut *tx)
+                .await?
+            }
+            None => Decimal::ZERO,
+        };
+        let entries = Self::fetch_gl_entries(
+            &mut tx,
+            tenant_id,
+            company_code,
+            Some(account_code),
+            from_date,
+            to_date,
+        )
         .await?;
         tx.commit().await?;
-        Ok(rows.into_iter().map(GlEntry::from).collect())
+        Ok(AccountLedgerData {
+            account,
+            opening_balance,
+            entries,
+        })
     }
 }
 
@@ -779,6 +886,17 @@ pub struct MemoryAccountingStore {
 impl MemoryAccountingStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn sort_gl_entries(entries: &mut [GlEntry]) {
+        entries.sort_by(|a, b| {
+            a.posting_date
+                .cmp(&b.posting_date)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+                .then_with(|| a.entry_no.cmp(&b.entry_no))
+                .then_with(|| a.line_no.cmp(&b.line_no))
+                .then_with(|| a.id.cmp(&b.id))
+        });
     }
 }
 
@@ -1015,6 +1133,7 @@ impl AccountingStore for MemoryAccountingStore {
             )));
         }
 
+        validate_reversal_date(original.posting_date, params.reversal_date)?;
         let series_key = format!("JE-{:04}-", params.reversal_date.year());
         let counter = guard
             .counters
@@ -1115,12 +1234,42 @@ impl AccountingStore for MemoryAccountingStore {
             })
             .cloned()
             .collect();
-        entries.sort_by(|a, b| {
-            a.posting_date
-                .cmp(&b.posting_date)
-                .then_with(|| a.created_at.cmp(&b.created_at))
-                .then_with(|| a.line_no.cmp(&b.line_no))
-        });
+        Self::sort_gl_entries(&mut entries);
         Ok(entries)
+    }
+
+    async fn account_ledger_data(
+        &self,
+        tenant_id: Uuid,
+        company_code: &str,
+        account_code: &str,
+        from_date: Option<NaiveDate>,
+        to_date: Option<NaiveDate>,
+    ) -> Result<AccountLedgerData> {
+        let guard = self.state.read().await;
+        let account = guard
+            .accounts
+            .get(&(tenant_id, company_code.to_owned(), account_code.to_owned()))
+            .ok_or(AccountingError::NotFound)?
+            .clone();
+        let mut opening_balance = Decimal::ZERO;
+        let mut entries = Vec::new();
+        for entry in guard.gl_entries.iter().filter(|entry| {
+            entry.tenant_id == tenant_id
+                && entry.company_code == company_code
+                && entry.account_code == account_code
+        }) {
+            if from_date.is_some_and(|date| entry.posting_date < date) {
+                opening_balance += entry.debit - entry.credit;
+            } else if to_date.is_none_or(|date| entry.posting_date <= date) {
+                entries.push(entry.clone());
+            }
+        }
+        Self::sort_gl_entries(&mut entries);
+        Ok(AccountLedgerData {
+            account,
+            opening_balance,
+            entries,
+        })
     }
 }

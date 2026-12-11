@@ -2,7 +2,7 @@ use crate::authz::{AccountingAction, AccountingAuthorizer};
 use crate::error::{AccountingError, Result};
 use crate::model::{
     Account, AccountLedgerReport, AccountLedgerRow, CreateAccountInput, CreateJournalInput,
-    JournalEntry, JournalLine, TrialBalanceReport, TrialBalanceRow,
+    JournalEntry, JournalLine, TrialBalanceCurrencyTotal, TrialBalanceReport, TrialBalanceRow,
 };
 use crate::store::{
     AccountingStore, CreateAccountParams, CreateJournalDraftParams, PostJournalParams,
@@ -323,10 +323,15 @@ impl AccountingService {
             AccountingAction::Report,
         )?;
 
-        let accounts = self.store.list_accounts(actor.tenant_id(), &company).await?;
         let gl_entries = self
             .store
             .list_gl_entries(actor.tenant_id(), &company, None, None, as_of)
+            .await?;
+        // Accounts can only be added. Read them after the ledger so every selected
+        // entry's account is visible even if a new account was posted concurrently.
+        let accounts = self
+            .store
+            .list_accounts(actor.tenant_id(), &company)
             .await?;
 
         let mut sums: BTreeMap<String, (Decimal, Decimal)> = BTreeMap::new();
@@ -339,8 +344,7 @@ impl AccountingService {
         }
 
         let mut rows = Vec::new();
-        let mut grand_debit = Decimal::ZERO;
-        let mut grand_credit = Decimal::ZERO;
+        let mut totals_by_currency = BTreeMap::<String, (Decimal, Decimal)>::new();
 
         for acct in accounts {
             let (debit, credit) = sums
@@ -349,8 +353,10 @@ impl AccountingService {
             if debit == Decimal::ZERO && credit == Decimal::ZERO {
                 continue;
             }
-            grand_debit += debit;
-            grand_credit += credit;
+            let (currency_debit, currency_credit) =
+                totals_by_currency.entry(acct.currency.clone()).or_default();
+            *currency_debit += debit;
+            *currency_credit += credit;
             rows.push(TrialBalanceRow {
                 account_code: acct.code,
                 account_name: acct.name,
@@ -362,16 +368,30 @@ impl AccountingService {
             });
         }
 
-        let grand_debit = grand_debit.normalize();
-        let grand_credit = grand_credit.normalize();
+        let currency_totals: Vec<_> = totals_by_currency
+            .into_iter()
+            .map(|(currency, (debit, credit))| TrialBalanceCurrencyTotal {
+                currency,
+                total_debit: debit.normalize(),
+                total_credit: credit.normalize(),
+                net_balance: (debit - credit).normalize(),
+                balanced: debit == credit,
+            })
+            .collect();
+        let (grand_debit, grand_credit) = match currency_totals.as_slice() {
+            [] => (Some(Decimal::ZERO), Some(Decimal::ZERO)),
+            [total] => (Some(total.total_debit), Some(total.total_credit)),
+            _ => (None, None),
+        };
         Ok(TrialBalanceReport {
             tenant_id: actor.tenant_id(),
             company_code: company,
             as_of,
             rows,
+            balanced: currency_totals.iter().all(|total| total.balanced),
+            currency_totals,
             grand_debit,
             grand_credit,
-            balanced: grand_debit == grand_credit,
         })
     }
 
@@ -385,6 +405,11 @@ impl AccountingService {
     ) -> Result<AccountLedgerReport> {
         let company = validate_code(company_code, "company_code")?;
         let acct_code = validate_code(account_code, "account_code")?;
+        if from_date.zip(to_date).is_some_and(|(from, to)| from > to) {
+            return Err(AccountingError::BadRequest(
+                "ledger start date must not be after end date".into(),
+            ));
+        }
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -393,28 +418,17 @@ impl AccountingService {
             AccountingAction::Report,
         )?;
 
-        let accounts = self.store.list_accounts(actor.tenant_id(), &company).await?;
-        let Some(account) = accounts.into_iter().find(|a| a.code == acct_code) else {
-            return Err(AccountingError::NotFound);
-        };
-
-        let entries = self
+        let ledger = self
             .store
-            .list_gl_entries(
-                actor.tenant_id(),
-                &company,
-                Some(&acct_code),
-                from_date,
-                to_date,
-            )
+            .account_ledger_data(actor.tenant_id(), &company, &acct_code, from_date, to_date)
             .await?;
 
-        let mut running = Decimal::ZERO;
+        let mut running = ledger.opening_balance;
         let mut total_debit = Decimal::ZERO;
         let mut total_credit = Decimal::ZERO;
-        let mut rows = Vec::with_capacity(entries.len());
+        let mut rows = Vec::with_capacity(ledger.entries.len());
 
-        for e in entries {
+        for e in ledger.entries {
             total_debit += e.debit;
             total_credit += e.credit;
             running += e.debit - e.credit;
@@ -433,12 +447,13 @@ impl AccountingService {
         Ok(AccountLedgerReport {
             tenant_id: actor.tenant_id(),
             company_code: company,
-            account_code: account.code,
-            account_name: account.name,
-            currency: account.currency,
+            account_code: ledger.account.code,
+            account_name: ledger.account.name,
+            currency: ledger.account.currency,
             from_date,
             to_date,
             rows,
+            opening_balance: ledger.opening_balance.normalize(),
             total_debit: total_debit.normalize(),
             total_credit: total_credit.normalize(),
             closing_balance: running.normalize(),

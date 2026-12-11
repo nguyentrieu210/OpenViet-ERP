@@ -86,13 +86,25 @@ async fn live_postgres_accounting_rls_and_immutable_gl() {
     assert!(tb_b.rows.is_empty());
 
     // Tenant A sees balanced 3,000,000 VND
-    let tb_a = svc.trial_balance_report(&admin_a, "OVF-VN", None).await.unwrap();
+    let tb_a = svc
+        .trial_balance_report(&admin_a, "OVF-VN", None)
+        .await
+        .unwrap();
     assert!(tb_a.balanced);
-    assert_eq!(tb_a.grand_debit, Decimal::from(3_000_000));
+    assert_eq!(tb_a.grand_debit, Some(Decimal::from(3_000_000)));
 
     // Reversal nets closing balance back to 0
+    let reversal_date = date.succ_opt().unwrap();
     let (_orig, rev) = svc
-        .reverse_journal(&admin_a, "OVF-VN", posted.id, posted.version, date, "Đảo bút toán test", None)
+        .reverse_journal(
+            &admin_a,
+            "OVF-VN",
+            posted.id,
+            posted.version,
+            reversal_date,
+            "Đảo bút toán test",
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(rev.entry_no.as_deref(), Some("JE-2026-0002"));
@@ -103,5 +115,21 @@ async fn live_postgres_accounting_rls_and_immutable_gl() {
         .unwrap();
     assert_eq!(ledger.rows.len(), 2);
     assert_eq!(ledger.closing_balance, Decimal::ZERO);
+
+    let reversal_period = svc
+        .account_ledger_report(
+            &admin_a,
+            "OVF-VN",
+            "642",
+            Some(reversal_date),
+            Some(reversal_date),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reversal_period.opening_balance, Decimal::from(3_000_000));
+    assert_eq!(reversal_period.total_credit, Decimal::from(3_000_000));
+    assert_eq!(reversal_period.rows.len(), 1);
+    assert_eq!(reversal_period.rows[0].running_balance, Decimal::ZERO);
+    assert_eq!(reversal_period.closing_balance, Decimal::ZERO);
 }
 

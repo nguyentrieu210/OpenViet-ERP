@@ -176,16 +176,29 @@ pub struct TrialBalanceRow {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrialBalanceCurrencyTotal {
+    pub currency: String,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub total_debit: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub total_credit: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub net_balance: Decimal,
+    pub balanced: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TrialBalanceReport {
     pub tenant_id: Uuid,
     pub company_code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub as_of: Option<NaiveDate>,
     pub rows: Vec<TrialBalanceRow>,
-    #[serde(with = "rust_decimal::serde::str")]
-    pub grand_debit: Decimal,
-    #[serde(with = "rust_decimal::serde::str")]
-    pub grand_credit: Decimal,
+    pub currency_totals: Vec<TrialBalanceCurrencyTotal>,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub grand_debit: Option<Decimal>,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub grand_credit: Option<Decimal>,
     pub balanced: bool,
 }
 
@@ -217,6 +230,8 @@ pub struct AccountLedgerReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to_date: Option<NaiveDate>,
     pub rows: Vec<AccountLedgerRow>,
+    #[serde(with = "rust_decimal::serde::str")]
+    pub opening_balance: Decimal,
     #[serde(with = "rust_decimal::serde::str")]
     pub total_debit: Decimal,
     #[serde(with = "rust_decimal::serde::str")]

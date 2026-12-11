@@ -34,19 +34,25 @@ pub fn trial_balance_to_csv(report: &TrialBalanceReport) -> String {
             row.net_balance,
         ));
     }
-    out.push_str(&format!(
-        "TOTAL,,,,{},{},{}\r\n",
-        report.grand_debit,
-        report.grand_credit,
-        report.grand_debit - report.grand_credit
-    ));
+    if report.currency_totals.is_empty() {
+        out.push_str("TOTAL,,,,0,0,0\r\n");
+    }
+    for total in &report.currency_totals {
+        out.push_str(&format!(
+            "TOTAL,,,{},{},{},{}\r\n",
+            escape_text_cell(&total.currency),
+            total.total_debit,
+            total.total_credit,
+            total.net_balance,
+        ));
+    }
     out
 }
 
 pub fn account_ledger_to_csv(report: &AccountLedgerReport) -> String {
-    let mut out = String::from(
-        "posting_date,entry_no,line_no,description,debit,credit,running_balance\r\n",
-    );
+    let mut out =
+        String::from("posting_date,entry_no,line_no,description,debit,credit,running_balance\r\n");
+    out.push_str(&format!(",OPENING,,,0,0,{}\r\n", report.opening_balance));
     for row in &report.rows {
         out.push_str(&format!(
             "{},{},{},{},{},{},{}\r\n",
@@ -59,6 +65,10 @@ pub fn account_ledger_to_csv(report: &AccountLedgerReport) -> String {
             row.running_balance,
         ));
     }
+    out.push_str(&format!(
+        ",CLOSING,,,{},{},{}\r\n",
+        report.total_debit, report.total_credit, report.closing_balance,
+    ));
     out
 }
 

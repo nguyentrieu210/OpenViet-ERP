@@ -10,7 +10,7 @@ pub use error::{AccountingError, Result};
 pub use model::{
     Account, AccountLedgerReport, AccountLedgerRow, AccountType, CreateAccountInput,
     CreateJournalInput, GlEntry, JournalEntry, JournalLine, JournalLineInput, JournalStatus,
-    TrialBalanceReport, TrialBalanceRow,
+    TrialBalanceCurrencyTotal, TrialBalanceReport, TrialBalanceRow,
 };
 pub use reports::{account_ledger_to_csv, trial_balance_to_csv};
 pub use service::AccountingService;
@@ -170,8 +170,8 @@ mod tests {
             .await
             .unwrap();
         assert!(tb.balanced);
-        assert_eq!(tb.grand_debit, Decimal::from(2_500_000));
-        assert_eq!(tb.grand_credit, Decimal::from(2_500_000));
+        assert_eq!(tb.grand_debit, Some(Decimal::from(2_500_000)));
+        assert_eq!(tb.grand_credit, Some(Decimal::from(2_500_000)));
         assert!(trial_balance_to_csv(&tb).contains("642,Chi phí quản lý doanh nghiệp"));
 
         // Reverse posted journal -> offsetting entry nets accounts to zero
@@ -197,7 +197,126 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ledger.rows.len(), 2);
+        assert_eq!(ledger.opening_balance, Decimal::ZERO);
         assert_eq!(ledger.closing_balance, Decimal::ZERO);
         assert!(account_ledger_to_csv(&ledger).contains("JE-2026-0002"));
+    }
+
+    #[tokio::test]
+    async fn reports_keep_currency_totals_and_carry_the_opening_balance() {
+        let svc = test_service();
+        let actor = Principal::from_verified(Uuid::new_v4(), "cfo".into(), [Role::Admin]).unwrap();
+        let company = "OVF-VN";
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+
+        let empty = svc
+            .trial_balance_report(&actor, company, None)
+            .await
+            .unwrap();
+        assert!(empty.balanced);
+        assert!(empty.currency_totals.is_empty());
+        assert_eq!(empty.grand_debit, Some(Decimal::ZERO));
+
+        for currency in ["USD", "VND"] {
+            for (suffix, account_type) in [("D", AccountType::Asset), ("C", AccountType::Equity)] {
+                let code = format!("{currency}-{suffix}");
+                svc.create_account(
+                    &actor,
+                    CreateAccountInput {
+                        company_code: company.into(),
+                        code: code.clone(),
+                        name: code,
+                        account_type,
+                        currency: currency.into(),
+                    },
+                )
+                .await
+                .unwrap();
+            }
+        }
+        for (currency, posting_date, amount) in [
+            ("VND", day(1), "100"),
+            ("VND", day(2), "25"),
+            ("USD", day(2), "10"),
+        ] {
+            let draft = svc
+                .create_journal_draft(
+                    &actor,
+                    CreateJournalInput {
+                        company_code: company.into(),
+                        posting_date,
+                        currency: currency.into(),
+                        memo: "Report fixture".into(),
+                        lines: vec![
+                            JournalLineInput {
+                                account_code: format!("{currency}-D"),
+                                debit: amount.into(),
+                                credit: "0".into(),
+                                description: None,
+                            },
+                            JournalLineInput {
+                                account_code: format!("{currency}-C"),
+                                debit: "0".into(),
+                                credit: amount.into(),
+                                description: None,
+                            },
+                        ],
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            svc.post_journal(&actor, company, draft.id, draft.version)
+                .await
+                .unwrap();
+        }
+
+        let report = svc
+            .trial_balance_report(&actor, company, Some(day(2)))
+            .await
+            .unwrap();
+        assert_eq!(report.grand_debit, None);
+        assert_eq!(report.grand_credit, None);
+        assert!(report.balanced);
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["grand_debit"], serde_json::Value::Null);
+        assert_eq!(json["grand_credit"], serde_json::Value::Null);
+        assert_eq!(
+            json["currency_totals"],
+            serde_json::json!([
+                {"currency": "USD", "total_debit": "10", "total_credit": "10", "net_balance": "0", "balanced": true},
+                {"currency": "VND", "total_debit": "125", "total_credit": "125", "net_balance": "0", "balanced": true}
+            ])
+        );
+        let csv = trial_balance_to_csv(&report);
+        assert!(csv.contains("TOTAL,,,USD,10,10,0"));
+        assert!(csv.contains("TOTAL,,,VND,125,125,0"));
+        assert!(!csv.contains("TOTAL,,,,"));
+
+        let ledger = svc
+            .account_ledger_report(&actor, company, "VND-D", Some(day(2)), Some(day(2)))
+            .await
+            .unwrap();
+        assert_eq!(ledger.opening_balance, Decimal::from(100));
+        assert_eq!(ledger.total_debit, Decimal::from(25));
+        assert_eq!(ledger.rows.len(), 1);
+        assert_eq!(ledger.rows[0].running_balance, Decimal::from(125));
+        assert_eq!(ledger.closing_balance, Decimal::from(125));
+        let csv = account_ledger_to_csv(&ledger);
+        assert!(csv.contains(",OPENING,,,0,0,100"));
+        assert!(csv.contains(",CLOSING,,,25,0,125"));
+
+        let no_activity = svc
+            .account_ledger_report(&actor, company, "VND-D", Some(day(3)), Some(day(3)))
+            .await
+            .unwrap();
+        assert!(no_activity.rows.is_empty());
+        assert_eq!(no_activity.opening_balance, Decimal::from(125));
+        assert_eq!(no_activity.closing_balance, Decimal::from(125));
+        assert!(matches!(
+            svc.account_ledger_report(&actor, company, "VND-D", Some(day(3)), Some(day(2)))
+                .await,
+            Err(AccountingError::BadRequest(_))
+        ));
     }
 }

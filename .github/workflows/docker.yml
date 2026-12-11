@@ -69,6 +69,10 @@ jobs:
           cache-from: type=gha,scope=erp-web
           cache-to: type=gha,scope=erp-web,mode=max
 
+      - name: Accept accounting reports, reversal and restore on isolated staging
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: bash scripts/test-accounting-staging.sh
+
       - name: Build & Push ERP API image to GHCR (release tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: docker/build-push-action@v6
