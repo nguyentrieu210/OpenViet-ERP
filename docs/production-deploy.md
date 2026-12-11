@@ -16,6 +16,8 @@ curl -fsS http://127.0.0.1:8089/api/health
 
 For production deployments, remove `OVF_AUTH_SECRET` and configure `OVF_OIDC_JWKS_URL`, `OVF_OIDC_ISSUER`, and `OVF_OIDC_AUDIENCE`.
 
+The ERP document and accounting stores use the Framework production configuration check. Production rejects an in-memory document store, development JWTs without the explicit staging override, and an in-memory blob store with PostgreSQL. One `OVF_RATE_LIMIT_PER_MIN` quota applies across Framework document APIs and ERP extension routes. The health route remains available for probes.
+
 ## Database recovery drill
 
 Use a trusted backup and an isolated PostgreSQL target. Run both scripts with PostgreSQL client tools matching the server version. Recover MinIO files from the corresponding object-storage backup.

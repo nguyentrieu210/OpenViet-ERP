@@ -7,6 +7,7 @@ pg="$scope-postgres"
 api="$scope-api"
 restored_api="$scope-restored"
 web="$scope-web"
+guard="$scope-runtime-guard"
 tenant_a=11111111-1111-4111-8111-111111111111
 tenant_b=22222222-2222-4222-8222-222222222222
 admin_password="$(openssl rand -hex 24)"
@@ -18,11 +19,11 @@ export ERP_GIS_PROJECTS='[{"tenant_id":"11111111-1111-4111-8111-111111111111","p
 cleanup() {
   local status=$?
   if (( status != 0 )); then
-    for container in "$api" "$restored_api" "$web" "$pg"; do
+    for container in "$api" "$restored_api" "$web" "$pg" "$guard"; do
       docker logs --tail 25 "$container" 2>/dev/null || true
     done
   fi
-  docker rm -fv "$web" "$restored_api" "$api" "$pg" >/dev/null 2>&1 || true
+  docker rm -fv "$web" "$restored_api" "$api" "$pg" "$guard" >/dev/null 2>&1 || true
   docker network rm "$scope" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -39,6 +40,27 @@ for _ in {1..60}; do
   sleep 1
 done
 docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres -d openviet_erp
+
+expect_rejected_runtime() {
+  local diagnostic=$1
+  shift
+  docker run -d --name "$guard" --network "$scope" \
+    -e OVF_ENV=production -e OVF_AUTH_SECRET \
+    "$@" "${ERP_API_IMAGE:-erp-api:ci}" >/dev/null
+  local result
+  result="$(timeout 20s docker wait "$guard")"
+  test "$result" != 0
+  docker logs "$guard" 2>&1 | grep -F "$diagnostic"
+  docker rm "$guard" >/dev/null
+}
+probe_dsn="postgres://ovf_app:$app_password@postgres:5432/openviet_erp"
+expect_rejected_runtime 'HS256 dev tokens (OVF_AUTH_SECRET) are forbidden' \
+  -e "DATABASE_URL=$probe_dsn"
+expect_rejected_runtime 'OVF_DEV_MEMORY_STORE=1 is forbidden' \
+  -e OVF_DEV_MEMORY_STORE=1 -e OVF_ALLOW_HS256_IN_PROD=1
+expect_rejected_runtime 'MemoryBlobStore is forbidden' \
+  -e "DATABASE_URL=$probe_dsn" -e OVF_BLOB_DIR= -e OVF_ALLOW_HS256_IN_PROD=1
+echo 'PASS: ERP production runtime rejected all three disallowed development fallbacks'
 
 start_api() {
   local name=$1 alias=$2 database=$3 migrate=$4
@@ -136,4 +158,11 @@ export OVF_STAGING_URL="http://$(docker port "$restored_api" 8080/tcp)"
 wait_for_http "$OVF_STAGING_URL"
 node scripts/accounting-staging-uat.mjs restored
 node scripts/gis-reference-staging-uat.mjs restored
+gis_counts="$(docker exec -e "PGPASSWORD=$app_password" "$pg" psql -X -v ON_ERROR_STOP=1 -qAt \
+  -h 127.0.0.1 -U ovf_app -d erp_restored \
+  -c 'SELECT count(*) FROM ovf.expense_gis_reference' \
+  -c "SET app.tenant_id TO '$tenant_b'" -c 'SELECT count(*) FROM ovf.expense_gis_reference' \
+  -c "SET app.tenant_id TO '$tenant_a'" -c 'SELECT count(*) FROM ovf.expense_gis_reference')"
+test "$gis_counts" = "$(printf '0\n0\n1')"
+echo 'PASS: restored reference RLS scoped the same application connection by tenant'
 echo 'PASS: restored ERP read reports with its regular application role and preserved tenant isolation'

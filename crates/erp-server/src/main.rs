@@ -3,6 +3,7 @@ mod gis_reference;
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -19,8 +20,12 @@ use ovf_engine::{
 };
 use ovf_server::{
     bind_addr_from_env, build_plugin_runtime, build_registry_with_manifests,
-    build_router as build_framework_router, init_blob_store, init_verifier,
-    maybe_spawn_outbox_worker, runtime_mode_from_env, shutdown_signal, verify_bearer_header,
+    build_router_with_rate_limit,
+    cors::{cors_middleware, CorsConfig},
+    init_blob_store, init_verifier, maybe_spawn_outbox_worker,
+    rate_limit::{rate_limit_middleware, RateLimiter},
+    runtime_mode_from_env,
+    shutdown_signal, validate_production_config, verify_bearer_header,
     ApiError, AppState, DocumentRuntime, VALIDATE_BODY_LIMIT, WRITE_BODY_LIMIT,
 };
 use serde::Deserialize;
@@ -319,10 +324,27 @@ fn build_accounting_router(state: AccountingState) -> Router {
         .with_state(state)
 }
 
-fn build_erp_router(fw_state: AppState, acc_state: AccountingState) -> Router {
-    build_framework_router(fw_state).merge(build_accounting_router(acc_state))
+fn build_erp_router(
+    fw_state: AppState,
+    acc_state: AccountingState,
+    gis: Option<Arc<gis_reference::Runtime>>,
+    limiter: RateLimiter,
+) -> Router {
+    // Disable the inner Framework quota. Apply one shared quota to the complete API.
+    build_router_with_rate_limit(fw_state, 0)
+        .merge(build_accounting_router(acc_state))
+        .merge(gis_reference::router(gis))
+        .layer(middleware::from_fn_with_state(
+            limiter,
+            rate_limit_middleware,
+        ))
+        .layer(middleware::from_fn_with_state(
+            CorsConfig::from_env(),
+            cors_middleware,
+        ))
 }
 
+#[derive(Default)]
 struct ErpRuntimes {
     documents: Option<DocumentRuntime>,
     accounting: Option<AccountingRuntime>,
@@ -333,11 +355,13 @@ async fn init_runtimes(
     registry: Arc<AppRegistry>,
 ) -> Result<ErpRuntimes, Box<dyn std::error::Error>> {
     let Some((verifier, auth_mode)) = init_verifier()? else {
-        return Ok(ErpRuntimes { documents: None, accounting: None, gis: None });
+        return Ok(ErpRuntimes::default());
     };
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
     let acc_authz = Arc::new(AccountingAuthorizer::new()?);
-    let (blobs, _blob_backend) = init_blob_store()?;
+    let (blobs, blob_backend) = init_blob_store()?;
+    let mode = runtime_mode_from_env();
+    let allow_staging_auth = env::var("OVF_ALLOW_HS256_IN_PROD").as_deref() == Ok("1");
 
     let db_url = env::var("DATABASE_URL")
         .ok()
@@ -345,6 +369,8 @@ async fn init_runtimes(
         .filter(|s| !s.is_empty());
 
     if let Some(db_url) = db_url {
+        validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_staging_auth)
+            .map_err(std::io::Error::other)?;
         let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
         let acc_store = Arc::new(PgAccountingStore::connect(&db_url).await?);
         let migrate = env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1");
@@ -354,13 +380,15 @@ async fn init_runtimes(
         }
         let documents = DocumentRuntime {
             service: Arc::new(
-                DocumentService::new(registry, doc_authz.clone(), doc_store.clone()).with_blobs(blobs),
+                DocumentService::new(registry, doc_authz.clone(), doc_store.clone())
+                    .with_blobs(blobs),
             ),
             verifier: verifier.clone(),
             backend: "postgres",
             auth_mode,
         };
-        let gis = gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?;
+        let gis =
+            gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?;
         return Ok(ErpRuntimes {
             documents: Some(documents),
             accounting: Some(AccountingRuntime {
@@ -372,6 +400,8 @@ async fn init_runtimes(
     }
 
     if env::var("OVF_DEV_MEMORY_STORE").as_deref() == Ok("1") {
+        validate_production_config(&mode, auth_mode, "memory", blob_backend, allow_staging_auth)
+            .map_err(std::io::Error::other)?;
         eprintln!(
             "WARNING: OVF_DEV_MEMORY_STORE=1 enabled — ERP documents and accounting ledger are stored in ephemeral memory only."
         );
@@ -396,7 +426,7 @@ async fn init_runtimes(
         });
     }
 
-    Ok(ErpRuntimes { documents: None, accounting: None, gis: None })
+    Ok(ErpRuntimes::default())
 }
 
 #[tokio::main]
@@ -422,7 +452,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         AccountingState {
             runtime: accounting,
         },
-    ).merge(gis_reference::router(gis));
+        gis,
+        RateLimiter::from_env(),
+    );
 
     let bind_addr = bind_addr_from_env();
     let mode = runtime_mode_from_env();
@@ -455,7 +487,7 @@ mod tests {
 
     const TEST_SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
 
-    fn authenticated_erp_app() -> (Router, Hs256JwtVerifier) {
+    fn authenticated_erp_app(limiter: RateLimiter) -> (Router, Hs256JwtVerifier) {
         let registry = Arc::new(build_erp_registry().unwrap());
         let plugins = Arc::new(build_plugin_runtime().unwrap());
         let verifier =
@@ -487,6 +519,8 @@ mod tests {
                     verifier: verifier_arc,
                 }),
             },
+            None,
+            limiter,
         );
         (router, verifier)
     }
@@ -502,8 +536,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn framework_and_erp_routes_share_one_request_quota() {
+        let (app, verifier) = authenticated_erp_app(RateLimiter::new(2));
+        let actor = Principal::from_verified(Uuid::new_v4(), "quota-fixture".into(), [Role::Admin])
+            .unwrap();
+        let token = verifier.issue_token(&actor, 300).unwrap();
+        for (path, expected) in [
+            ("/api/docs/erp_core/ExpenseClaim".to_owned(), StatusCode::OK),
+            ("/api/accounting/accounts?company=OVF-VN".to_owned(), StatusCode::OK),
+            (
+                format!("/api/erp/expense-claims/{}/gis-reference", Uuid::new_v4()),
+                StatusCode::TOO_MANY_REQUESTS,
+            ),
+            ("/api/health".to_owned(), StatusCode::OK),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get(path.as_str())
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            if expected == StatusCode::TOO_MANY_REQUESTS {
+                assert_eq!(response.headers()[header::RETRY_AFTER], "60");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn erp_modules_accounting_reports_and_hrm_integration() {
-        let (app, verifier) = authenticated_erp_app();
+        let (app, verifier) = authenticated_erp_app(RateLimiter::new(300));
         let tenant = Uuid::new_v4();
 
         let admin_token = verifier

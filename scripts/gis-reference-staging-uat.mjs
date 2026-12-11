@@ -52,6 +52,10 @@ if (process.argv[2] === 'seed') {
   });
   const path = linkPath(claim.id);
   const input = { expected_expense_version: claim.version, reference };
+  const hint = new URLSearchParams({ ovg_org: reference.organization_id, ovg_project: reference.project_id });
+  const landing = await fetch(OVF_STAGING_URL + '/?' + hint);
+  assert.equal(landing.status, 200);
+  assert.match(await landing.text(), /<script\b[^>]*type="module"/);
   const pending = await request('GET', path, 200, admin);
   assert.equal(pending.linked, null);
   assert.equal(pending.can_attach, true);
