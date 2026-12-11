@@ -12,12 +12,18 @@ permissions:
   contents: read
   packages: write
 
+env:
+  ERP_GIS_BROWSER_ORIGIN: https://127.0.0.1:44174
+  ERP_GIS_BROWSER_SHA: dc6efbfa1339e6892244d3ead706dbd956db100f
+
 jobs:
   docker:
     name: Build ERP API & Web Containers + Live Smoke Test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: docker/setup-buildx-action@v3
 
@@ -69,8 +75,45 @@ jobs:
           cache-from: type=gha,scope=erp-web
           cache-to: type=gha,scope=erp-web,mode=max
 
-      - name: Accept accounting reports, reversal and restore on isolated staging
+      - name: Check out the public GIS browser candidate
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/checkout@v4
+        with:
+          repository: nguyentrieu210/OpenVietGis
+          ref: ${{ env.ERP_GIS_BROWSER_SHA }}
+          path: .qa-gis-source
+          persist-credentials: false
+
+      - name: Set up pnpm for the GIS browser candidate
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: .qa-gis-source/package.json
+          run_install: false
+
+      - name: Set up Node for the GIS browser candidate
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: pnpm
+          cache-dependency-path: .qa-gis-source/pnpm-lock.yaml
+
+      - name: Build the pinned GIS browser bundle for loopback ERP
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        working-directory: .qa-gis-source
+        env:
+          VITE_OVG_ERP_ORIGIN: ${{ env.ERP_GIS_BROWSER_ORIGIN }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$ERP_GIS_BROWSER_SHA"
+          pnpm install --frozen-lockfile
+          pnpm build:web
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Accept accounting recovery and GIS handoff in isolated staging
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          ERP_GIS_BROWSER_SOURCE: ${{ github.workspace }}/.qa-gis-source
         run: bash scripts/test-accounting-staging.sh
 
       - name: Build & Push ERP API image to GHCR (release tag)

@@ -82,7 +82,8 @@ wait_for_http() {
 start_api "$api" api openviet_erp 1
 docker run -d --name "$web" --network "$scope" -p 127.0.0.1::80 \
   -e OVF_SITE_ADDRESS=:80 "${ERP_WEB_IMAGE:-erp-web:ci}" >/dev/null
-export OVF_STAGING_URL="http://$(docker port "$web" 80/tcp)"
+web_url="http://$(docker port "$web" 80/tcp)"
+export OVF_STAGING_URL="$web_url"
 wait_for_http "$OVF_STAGING_URL"
 export OVF_TENANT_A_TOKEN="$(node scripts/mint-dev-jwt.mjs "$tenant_a" staging-admin admin 900)"
 export OVF_TENANT_B_TOKEN="$(node scripts/mint-dev-jwt.mjs "$tenant_b" staging-other admin 900)"
@@ -166,3 +167,7 @@ gis_counts="$(docker exec -e "PGPASSWORD=$app_password" "$pg" psql -X -v ON_ERRO
 test "$gis_counts" = "$(printf '0\n0\n1')"
 echo 'PASS: restored reference RLS scoped the same application connection by tenant'
 echo 'PASS: restored ERP read reports with its regular application role and preserved tenant isolation'
+
+if [[ -n "${ERP_GIS_BROWSER_SOURCE:-}" ]]; then
+  OVF_STAGING_URL="$web_url" node scripts/gis-erp-browser-uat.mjs
+fi

@@ -37,4 +37,10 @@ Tham chiếu được lưu theo khóa `(tenant_id, expense_id)`, có khóa ngo�
 
 ## Kiểm chứng trên GitHub Actions
 
-Workflow Docker khởi động stack PostgreSQL cô lập và kiểm tra gắn, gửi lại, từ chối sai tenant, từ chối role chỉ đọc, từ chối phiên bản cũ, từ chối ghi khi phiếu đã gửi duyệt, liên kết cố định không mang thông tin xác thực, và đọc lại sau restore bằng role ứng dụng. Origin GIS trong fixture là địa chỉ giả lập. Kết quả này kiểm chứng ERP và chuỗi liên kết, còn UAT giữa các hệ thống thật cần thực hiện hai lượt mở ở GIS với tài khoản được cấp quyền và tài khoản đã thu hồi quyền.
+Workflow **Docker Build & Smoke Test** khởi động ERP và PostgreSQL cô lập. Các ca HTTP kiểm tra gắn, gửi lại, từ chối sai tenant hoặc sai quyền, từ chối phiên bản cũ, từ chối phiếu đã gửi duyệt và đọc lại sau restore bằng role ứng dụng.
+
+Trong cùng job của bản dựng ngoài release tag, workflow kiểm tra SHA GIS `dc6efbfa1339e6892244d3ead706dbd956db100f`, dựng frontend với `VITE_OVG_ERP_ORIGIN=https://127.0.0.1:44174` và dùng Chromium mở **Kết nối phần mềm**. Trình duyệt mô phỏng phản hồi API GIS cho tài khoản, dự án và danh mục, gồm cả phản hồi từ chối quyền. Trình duyệt bấm liên kết từ bundle GIS đã build và mở ERP thật qua TLS loopback. Phía ERP dùng Web, API, PostgreSQL thật và JWT HS256 dùng một lần chạy cho tài khoản thử nghiệm.
+
+Ca thử trình duyệt chọn phiếu nháp đã lưu, kiểm tra UUID từ URL chỉ gợi ý dự án, hủy hộp thoại và xác nhận chưa có yêu cầu ghi. Sau khi xác nhận, ca thử đòi đúng một `PUT`, đọc lại liên kết bằng quyền viewer và kiểm tra phiên bản và trạng thái phiếu. Tìm các dòng `PASS` trong bước **Accept accounting recovery and GIS handoff in isolated staging**. Có thể chạy lại workflow trên đúng ref ERP để xác minh lại cặp commit.
+
+Nghiệm thu môi trường thử nghiệm dùng OIDC thật cần thêm hai lượt mở GIS với tài khoản có quyền và tài khoản đã bị thu hồi quyền. Ca Chromium trên CI xác minh giao diện, hợp đồng liên kết và lưu ERP. Phần xác thực GIS và chính sách GIS ở ca này dựa trên dữ liệu mô phỏng.
