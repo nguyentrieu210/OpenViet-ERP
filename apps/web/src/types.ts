@@ -53,7 +53,42 @@ export interface TrialBalanceReport {
   company_code: string;
   as_of?: string;
   rows: TrialBalanceRow[];
-  grand_debit: string;
-  grand_credit: string;
+  currency_totals: TrialBalanceCurrencyTotal[];
+  grand_debit: string | null;
+  grand_credit: string | null;
   balanced: boolean;
+}
+
+export interface TrialBalanceCurrencyTotal {
+  currency: string;
+  total_debit: string;
+  total_credit: string;
+  net_balance: string;
+  balanced: boolean;
+}
+
+export interface AccountLedgerRow {
+  entry_no: string;
+  journal_id: string;
+  posting_date: string;
+  line_no: number;
+  debit: string;
+  credit: string;
+  running_balance: string;
+  description?: string;
+}
+
+export interface AccountLedgerReport {
+  tenant_id: string;
+  company_code: string;
+  account_code: string;
+  account_name: string;
+  currency: string;
+  from_date?: string;
+  to_date?: string;
+  rows: AccountLedgerRow[];
+  opening_balance: string;
+  total_debit: string;
+  total_credit: string;
+  closing_balance: string;
 }

@@ -15,3 +15,15 @@ curl -fsS http://127.0.0.1:8089/api/health
 ```
 
 For production deployments, remove `OVF_AUTH_SECRET` and configure `OVF_OIDC_JWKS_URL`, `OVF_OIDC_ISSUER`, and `OVF_OIDC_AUDIENCE`.
+
+## Database recovery drill
+
+Use a trusted backup and an isolated PostgreSQL target. Run both scripts with PostgreSQL client tools matching the server version. Recover MinIO files from the corresponding object-storage backup.
+
+Set `DATABASE_URL` to the target administrative connection. Before restoring, provision the ERP application role with `LOGIN NOSUPERUSER NOBYPASSRLS`, grant it `CREATE` on the target database and `USAGE, CREATE` on `public`, and give the restore connection permission to assume it. The default is `ovf_app`. Set `OVF_RESTORE_APP_ROLE` when the target uses another role. Prefer an empty target. When replacing ERP schemas on an existing target, stop the application and make sure the application role owns the objects being replaced.
+
+```sh
+sh deploy/prod/restore.sh /path/to/erp-backup.dump
+```
+
+Keep the matching `.dump.sha256` beside the archive. The restore needs temporary disk space for the archive and generated SQL. It recreates objects under the application role and commits only after verifying the core ERP tables, forced row-level security, tenant policies, and ledger and audit immutability triggers.

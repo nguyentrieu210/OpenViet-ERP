@@ -681,7 +681,30 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let csv = text_body(res).await;
-        assert!(csv.contains("TOTAL,,,,1500000,1500000,0"));
+        assert!(csv.contains("TOTAL,,,VND,1500000,1500000,0"));
+
+        let invalid_reversal = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/accounting/journals/{je_id}/reverse"))
+                    .header(header::AUTHORIZATION, format!("Bearer {approver_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "company_code": "OVF-VN",
+                            "expected_version": 2,
+                            "reversal_date": "2026-12-07",
+                            "reason": "Ngày trước bút toán gốc"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invalid_reversal.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
         let res = app
             .oneshot(
@@ -694,7 +717,7 @@ mod tests {
                         json!({
                             "company_code": "OVF-VN",
                             "expected_version": 2,
-                            "reversal_date": "2026-12-08",
+                            "reversal_date": "2026-12-09",
                             "reason": "Điều chỉnh nhầm kỳ"
                         })
                         .to_string(),
@@ -707,6 +730,7 @@ mod tests {
         let rev_body = json_body(res).await;
         assert_eq!(rev_body["original"]["status"], "reversed");
         assert_eq!(rev_body["reversal"]["entry_no"], "JE-2026-0002");
+        assert_eq!(rev_body["reversal"]["posting_date"], "2026-12-09");
     }
 }
 
