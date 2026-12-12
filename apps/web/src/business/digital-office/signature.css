@@ -1,0 +1,80 @@
+.office-sign {
+  width: min(820px, 92vw);
+  max-height: 92dvh;
+  padding: 0;
+  border: 1px solid var(--color-border-2);
+  border-radius: 12px;
+  color: var(--color-text-1);
+  background: var(--color-bg-2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.office-sign[open] { display: flex; flex-direction: column; }
+.office-sign::backdrop { background: rgb(10 25 46 / 50%); }
+.office-sign header, .office-sign footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: var(--color-fill-1);
+}
+.office-sign h2 { margin: 0; font-size: 18px; }
+.office-sign section { padding: 16px 20px; overflow: auto; overflow-wrap: anywhere; }
+.office-sign p { margin: 6px 0 10px; }
+.office-sign .office-hash { color: var(--color-text-2); font: 12px monospace; }
+.office-sign [role="alert"] { color: rgb(var(--danger-6)); }
+.office-sign a { color: rgb(var(--primary-6)); }
+.office-sign input { max-width: 100%; }
+.office-sign iframe { display: block; width: 100%; height: 46dvh; border: 0; margin-top: 12px; }
+.office-sign.with-ink { width: min(1120px, 94vw); }
+.office-sign.with-ink .office-sign-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.office-sign.with-ink iframe { height: 58dvh; margin: 0; }
+.office-sign .ink-box { margin-block: 16px; }
+.office-sign .ink-tools { display: flex; align-items: center; gap: 8px; }
+.office-sign .ink-tools strong { margin-right: auto; }
+.office-sign .ink-paper {
+  border: 1px solid var(--color-border-3);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  margin: 10px 0 14px;
+}
+.office-sign .ink-paper canvas { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+.office-sign .ink-box p:not([role]) { color: var(--color-text-2); font-size: 13px; }
+.office-sign.profile-panel { width: auto; max-width: 600px; max-height: 100%; overflow: auto; padding: 20px; box-sizing: border-box; }
+.office-sign h3 { margin: 6px 0 14px; }
+.office-sign .place-tip { margin-top: 18px; padding: 12px; border-radius: 6px; background: var(--color-fill-1); }
+.office-sign .ink-confirm { margin: 12px 0; }
+.office-sign .ink-confirm button { margin-right: 10px; }
+.place-editor { min-width: 0; }
+.place-tools, .place-tools label { display: flex; align-items: center; gap: 8px; }
+.place-tools { flex-wrap: wrap; padding: 7px 0; font-size: 13px; }
+.place-tools label { margin-right: auto; }
+.place-tools button, .place-tools select {
+  background: var(--color-fill-2);
+  border: 1px solid var(--color-border-2);
+  border-radius: 5px;
+  padding: 4px 9px;
+  color: inherit;
+  cursor: pointer;
+}
+.place-tools button:disabled { opacity: .45; }
+.page-well { max-height: 58dvh; background: #dbe2ed; padding: 10px 14px; overflow: auto; border-radius: 6px; }
+.sign-sheet { position: relative; aspect-ratio: 210/297; margin: auto; background: white; box-shadow: 0 1px 5px #09255235; }
+.sign-sheet canvas { width: 100%; height: 100%; display: block; }
+.ink-position { position: absolute; aspect-ratio: 3; touch-action: none; cursor: move; user-select: none; outline: 1px dashed #1468ff; background: #296ffc0a; }
+.ink-position canvas { pointer-events: none; }
+.ink-grip { position: absolute; bottom: -10px; right: -10px; width: 20px; height: 20px; touch-action: none; cursor: nwse-resize; }
+.ink-grip::before { content: ''; display: block; margin: 3px; width: 12px; height: 12px; border-radius: 50%; background: #165dff; border: 1px solid white; }
+@media (max-width: 760px) {
+  .office-sign.with-ink .office-sign-content { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .office-sign.with-ink iframe { height: 28dvh; }
+  .office-sign section, .office-sign header, .office-sign footer { padding: 10px 12px; }
+  .office-sign footer { gap: 8px; }
+}

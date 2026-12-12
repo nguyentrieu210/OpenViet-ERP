@@ -290,8 +290,9 @@ async function inspectMap(w,report) {
   await page.getByRole('dialog').getByRole('button',{name:'Đăng nhập bằng SSO (OIDC)',exact:true}).click();
   assert.equal((await me).status(),200);
   const menu=page.getByRole('navigation',{name:'Phân hệ và DocType'});
+  await menu.getByRole('button',{name:'Chi khảo sát GIS',exact:true}).click();
   await menu.getByRole('button',{name:'Bản đồ chi phí',exact:true}).click();
-  await page.getByRole('tab',{name:/Chi phí khảo sát theo dự án/}).waitFor();
+  await page.getByRole('heading',{name:'Bản đồ chi phí khảo sát',exact:true}).waitFor();
   await page.getByTestId('survey-actual').waitFor({timeout:25000});
   assert.equal((await page.getByTestId('survey-actual').innerText()).replace(/[^\d]/g,''),amountVnd);
   assert.equal(report.actual_cost_vnd,amountVnd);

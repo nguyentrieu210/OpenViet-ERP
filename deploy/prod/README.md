@@ -1,5 +1,7 @@
 # Triển khai Staging / Production (`OpenViet-ERP`)
 
+Khi bật [ký nội bộ cho Văn phòng số](../../docs/internal-signing.md), dùng bản dựng có hỗ trợ ký cùng `compose.signing.yaml` và tệp khóa riêng của API.
+
 Chạy trực tiếp từ GitHub Container Registry (`ghcr.io/nguyentrieu210/openviet-erp-*:v0.2.0`), không cần biên dịch Rust hay Node trên VPS.
 
 ## 1. Dựng Staging trong < 1 phút
