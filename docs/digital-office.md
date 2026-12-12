@@ -15,7 +15,9 @@ Trường **Người phụ trách** lưu liên kết nghiệp vụ đến nhân 
 
 Trong **Văn bản đi** (`OutgoingDocument`, mã `DI`), nhập số, ký hiệu, trích yếu, nơi nhận, ngày dự kiến ban hành và nội dung. Có thể chọn văn bản đến cần trả lời. Dùng số đầy đủ kèm năm để tránh trùng giữa các kỳ. Hệ thống kiểm tra trùng số văn bản đi trong cùng tổ chức, kể cả bản nháp. Khi hủy, số đó có thể được sử dụng lại.
 
-Chọn **Trình duyệt** để khóa nội dung. Một người khác có quyền duyệt chọn **Phê duyệt** hoặc **Trả lại để sửa** kèm lý do. Người tạo không thể thực hiện hai thao tác này, kể cả khi có quyền quản trị. Trạng thái **Đã duyệt** ghi nhận phê duyệt nội bộ. Ký số và gửi cho nơi nhận là các bước riêng ngoài quy trình này.
+Chọn **Trình duyệt** để khóa nội dung. Một người khác có quyền duyệt chọn **Phê duyệt** hoặc **Trả lại để sửa** kèm lý do. Người tạo không thể thực hiện hai thao tác này, kể cả khi có quyền quản trị.
+
+Sau khi **Đã duyệt**, chính người phê duyệt có thể chọn **Ký nội bộ**, xem trước PDF rồi xác nhận. Người có quyền xem và in đủ nội dung có thể mở **Đã ký nội bộ** để tải bản ký hoặc kiểm tra PDF trên máy. ERP không tự gửi văn bản đi. Xem [hướng dẫn ký và cấu hình khóa](internal-signing.md).
 
 ## Quyền và phạm vi dữ liệu
 

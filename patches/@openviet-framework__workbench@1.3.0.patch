@@ -62,10 +62,16 @@ index 979c089d80915a09e8c386511185c89f7a2d6fb4..933bafa3db692bb317c6262077ce49bc
              </>}</>}
            </span>
 diff --git a/src/WorkspaceDock.tsx b/src/WorkspaceDock.tsx
-index 59fa80abe34582aee91b15bcee693edcbe2f4f16..60e228ad20ce58c4e761697252423e01422d018f 100644
+index 59fa80abe34582aee91b15bcee693edcbe2f4f16..2c43ed4f7c227d1775839ad98d0f18534df0c718 100644
 --- a/src/WorkspaceDock.tsx
 +++ b/src/WorkspaceDock.tsx
-@@ -81,7 +81,7 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
+@@ -26,4 +26,5 @@ export interface BusinessWorkspace {
+   provider?: React.ComponentType<React.PropsWithChildren>;
+   toolbar?: React.ComponentType;
+   navigation?: React.ComponentType;
++  recordActions?: React.ComponentType<{ record: import('./types').DocumentRecord }>;
+ }
+@@ -81,7 +82,7 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
    const Toolbar = definition?.toolbar;
    const Provider = definition?.provider ?? React.Fragment;
    const registry = useMemo(() => {
@@ -74,3 +80,31 @@ index 59fa80abe34582aee91b15bcee693edcbe2f4f16..60e228ad20ce58c4e761697252423e01
      if (definition) for (const panel of definition.panels ?? []) map[panelKey(definition.id, panel.id)] = panel.component;
      return map;
    }, [components, definition, app]);
+diff --git a/src/components/DocTypePanel.tsx b/src/components/DocTypePanel.tsx
+index 2fac51d526aa2f80102ea40943bbb62496733606..69e6c31f1ec6c218066d670dd04030f3851586cb 100644
+--- a/src/components/DocTypePanel.tsx
++++ b/src/components/DocTypePanel.tsx
+@@ -57,6 +57,7 @@ export interface DocTypePanelParams {
+ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
+   const { app, name, recordId } = props.params;
+   const {
++    workspace,
+     metadata,
+     health,
+     authToken,
+@@ -66,6 +67,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
+     openSessionDialog,
+     studioMode,
+   } = useWorkbench();
++  const RecordActions = workspace?.recordActions;
+   const baseId = useId();
+   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
+   const loadedRecordRef = useRef("");
+@@ -898,6 +900,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
+         >
+           {activeRecord && (
+             <div className="record-banner">
++              {RecordActions && <RecordActions key={activeRecord.id + ':' + activeRecord.version} record={activeRecord} />}
+               <Button size="small" onClick={() => setPrintOpen(true)}>
+                 In chứng từ
+               </Button>

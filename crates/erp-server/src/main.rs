@@ -1,5 +1,6 @@
 mod business_apps;
 mod gis_reference;
+mod office_signing;
 mod survey_expenses;
 
 use axum::{
@@ -339,6 +340,7 @@ fn build_erp_router(
     acc_state: AccountingState,
     gis: Option<Arc<gis_reference::Runtime>>,
     survey: Option<Arc<survey_expenses::Runtime>>,
+    signing: Option<Arc<office_signing::Runtime>>,
     limiter: RateLimiter,
 ) -> Router {
     let registry = fw_state.registry.clone();
@@ -348,6 +350,10 @@ fn build_erp_router(
             registry,
             business_apps::office_lifecycle,
         ));
+    if apps.contains(&BusinessApp::DigitalOffice) {
+        let routes = office_signing::router(signing, router.clone());
+        router = router.merge(routes);
+    }
     if apps.contains(&BusinessApp::Accounting) {
         router = router.merge(build_accounting_router(acc_state));
     }
@@ -371,6 +377,7 @@ fn build_erp_router(
 
 #[derive(Default)]
 struct ErpRuntimes {
+    signing: Option<Arc<office_signing::Runtime>>,
     documents: Option<DocumentRuntime>,
     accounting: Option<AccountingRuntime>,
     gis: Option<Arc<gis_reference::Runtime>>,
@@ -430,6 +437,11 @@ async fn init_runtimes(
             backend: "postgres",
             auth_mode,
         };
+        let signing = if apps.contains(&BusinessApp::DigitalOffice) {
+            office_signing::Runtime::postgres(documents.clone(), doc_store.pool().clone(), migrate).await?
+        } else {
+            None
+        };
         let gis = if gis_enabled {
             gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?
         } else {
@@ -438,6 +450,7 @@ async fn init_runtimes(
         let Some(acc_store) = acc_store else {
             return Ok(ErpRuntimes {
                 documents: Some(documents),
+                signing,
                 gis,
                 ..Default::default()
             });
@@ -449,6 +462,7 @@ async fn init_runtimes(
             .transpose()?;
         return Ok(ErpRuntimes {
             documents: Some(documents.clone()),
+            signing,
             accounting: Some(AccountingRuntime {
                 service: Arc::new(AccountingService::new(acc_authz, acc_store)),
                 documents,
@@ -478,6 +492,7 @@ async fn init_runtimes(
         };
         return Ok(ErpRuntimes {
             documents: Some(documents.clone()),
+            signing: Some(office_signing::Runtime::memory(documents.clone())?),
             accounting: accounting.then(|| AccountingRuntime {
                 service: Arc::new(AccountingService::new(
                     acc_authz,
@@ -501,7 +516,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let apps = resolve_apps(setting.as_deref())?;
     let registry = Arc::new(build_erp_registry(&apps)?);
     let plugins = Arc::new(build_plugin_runtime()?);
-    let ErpRuntimes { documents, accounting, gis, survey } = init_runtimes(registry.clone(), &apps).await?;
+    let ErpRuntimes { documents, accounting, gis, survey, signing } = init_runtimes(registry.clone(), &apps).await?;
     let backend = documents.as_ref().map_or("disabled", |d| d.backend);
     let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
 
@@ -523,6 +538,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         gis,
         survey,
+        signing,
         RateLimiter::from_env(),
     );
 
@@ -577,6 +593,7 @@ mod tests {
             auth_mode: "hs256_dev",
         };
 
+        let signing = office_signing::Runtime::memory(documents.clone()).unwrap();
         let router = build_erp_router(
             apps,
             AppState {
@@ -596,6 +613,7 @@ mod tests {
             },
             None,
             None,
+            Some(signing),
             limiter,
         );
         (router, verifier)

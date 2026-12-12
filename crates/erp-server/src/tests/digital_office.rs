@@ -69,6 +69,21 @@ async fn digital_office_isolates_drafts_and_requires_another_authorized_approver
     .await;
     assert_eq!(draft["workflow_state"], "draft");
     let record = format!("{path}/{}", draft["id"].as_str().unwrap());
+    let signing = |version: &Value| {
+        format!(
+            "/api/erp/digital-office/outgoing/{}/versions/{version}/signing-source",
+            draft["id"].as_str().unwrap()
+        )
+    };
+    document_request(
+        &app,
+        &reviewer,
+        Method::GET,
+        &signing(&draft["version"]),
+        Value::Null,
+        StatusCode::CONFLICT,
+    )
+    .await;
     let blocked = document_request(
         &app,
         &author,
@@ -149,6 +164,75 @@ async fn digital_office_isolates_drafts_and_requires_another_authorized_approver
     )
     .await;
     assert_eq!(saved["workflow_state"], "approved");
+    let source = signing(&saved["version"]);
+    let prepared = document_request(
+        &app,
+        &reviewer,
+        Method::GET,
+        &source,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(prepared["snapshot"].as_str().unwrap().len(), 64);
+    assert!(prepared["proof"].is_null());
+    let confirm = json!({"snapshot":prepared["snapshot"]});
+    for (token, status) in [
+        (&viewer, StatusCode::FORBIDDEN),
+        (&author, StatusCode::FORBIDDEN),
+        (&outsider, StatusCode::NOT_FOUND),
+    ] {
+        document_request(&app, token, Method::POST, &source, confirm.clone(), status).await;
+    }
+    document_request(
+        &app,
+        &reviewer,
+        Method::POST,
+        &source,
+        json!({"snapshot":"stale"}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let signed = document_request(
+        &app,
+        &reviewer,
+        Method::POST,
+        &source,
+        confirm.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(signed["proof"]["signature"].as_str().unwrap().len(), 128);
+    let retry = document_request(
+        &app,
+        &reviewer,
+        Method::POST,
+        &source,
+        confirm,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(signed, retry);
+    let read = document_request(
+        &app,
+        &author,
+        Method::GET,
+        &source,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(read["proof"], signed["proof"]);
+    assert_eq!(read["can_sign"], false);
+    document_request(
+        &app,
+        &reviewer,
+        Method::GET,
+        &signing(&pending["version"]),
+        Value::Null,
+        StatusCode::CONFLICT,
+    )
+    .await;
     assert_eq!(saved["data"]["subject"], data["subject"]);
     let blocked = document_request(
         &app,
@@ -170,6 +254,15 @@ async fn digital_office_isolates_drafts_and_requires_another_authorized_approver
     )
     .await;
     assert_eq!(cancelled["workflow_state"], "cancelled");
+    document_request(
+        &app,
+        &reviewer,
+        Method::GET,
+        &source,
+        Value::Null,
+        StatusCode::CONFLICT,
+    )
+    .await;
 }
 
 #[tokio::test]

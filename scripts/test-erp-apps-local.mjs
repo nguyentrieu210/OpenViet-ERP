@@ -29,8 +29,11 @@ try {
     if (health?.ok) break;
     if (i === 79) throw Error('ERP did not become ready');
   }
-  const test = spawn(process.execPath, ['scripts/erp-apps-browser-uat.mjs'], {
-    ...options, env: { ...process.env, OVF_STAGING_URL: base, OVF_TENANT_A_TOKEN: token },
+  const signing = process.argv.includes('--signing');
+  const reviewer = signing ? execFileSync(process.execPath, ['scripts/mint-dev-jwt.mjs',
+    '11111111-1111-4111-8111-111111111111', 'office-reviewer', 'approver', '300'], { env, encoding: 'utf8' }).trim() : '';
+  const test = spawn(process.execPath, [signing ? 'scripts/internal-signing-uat.mjs' : 'scripts/erp-apps-browser-uat.mjs'], {
+    ...options, env: { ...process.env, OVF_STAGING_URL: base, OVF_TENANT_A_TOKEN: token, ERP_TEST_REVIEWER: reviewer },
   });
   const [code] = await once(test, 'exit');
   process.exitCode = code ?? 1;
