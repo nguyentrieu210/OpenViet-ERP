@@ -4,6 +4,7 @@ pub mod model;
 pub mod reports;
 pub mod service;
 pub mod store;
+pub mod survey;
 
 pub use authz::{AccountingAction, AccountingAuthorizer};
 pub use error::{AccountingError, Result};

@@ -14,7 +14,7 @@ use rust_decimal::Decimal;
 use std::{collections::BTreeMap, str::FromStr, sync::Arc};
 use uuid::Uuid;
 
-fn validate_code(raw: &str, field: &str) -> Result<String> {
+pub(crate) fn validate_code(raw: &str, field: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.len() > 32
