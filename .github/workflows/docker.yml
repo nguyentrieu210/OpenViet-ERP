@@ -21,6 +21,12 @@ jobs:
     name: Build ERP API & Web Containers + Live Smoke Test
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      candidate: ${{ steps.qualified.outputs.candidate }}
+      api_image_id: ${{ steps.qualified.outputs.api_image_id }}
+      web_image_id: ${{ steps.qualified.outputs.web_image_id }}
+      tar_digest: ${{ steps.qualified.outputs.tar_digest }}
+      cache_key: ${{ steps.qualified.outputs.cache_key }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -182,7 +188,8 @@ jobs:
           bash scripts/test-accounting-staging.sh
 
       - name: Package qualified ERP images for isolated staging
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        if: ${{ github.repository == 'nguyentrieu210/OpenViet-ERP' && github.event_name == 'pull_request' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        id: qualified
         env:
           CANDIDATE: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -193,20 +200,25 @@ jobs:
           mkdir -p "$qa_dir"
           docker tag erp-api:ci "erp-api:qa-$CANDIDATE"
           docker tag erp-web:ci "erp-web:qa-$CANDIDATE"
-          (cd "$qa_dir"; docker save "erp-api:qa-$CANDIDATE" "erp-web:qa-$CANDIDATE" | gzip -1 > erp-images.tar.gz; sha256sum erp-images.tar.gz > erp-images.tar.gz.sha256)
+          docker save "erp-api:qa-$CANDIDATE" "erp-web:qa-$CANDIDATE" | gzip -1 > "$qa_dir/erp-images.tar.gz"
+          digest=$(sha256sum "$qa_dir/erp-images.tar.gz" | cut -d ' ' -f 1)
           printf 'ERP staging images: erp-api:qa-%s, erp-web:qa-%s\n' "$CANDIDATE" "$CANDIDATE" | tee -a "$GITHUB_STEP_SUMMARY"
           printf 'Built tree: %s\n' "$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
-          tee -a "$GITHUB_STEP_SUMMARY" < "$qa_dir/erp-images.tar.gz.sha256"
+          printf '%s  erp-images.tar.gz\n' "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            printf 'candidate=%s\n' "$CANDIDATE"
+            printf 'api_image_id=%s\n' "$(docker image inspect -f '{{.Id}}' "erp-api:qa-$CANDIDATE")"
+            printf 'web_image_id=%s\n' "$(docker image inspect -f '{{.Id}}' "erp-web:qa-$CANDIDATE")"
+            printf 'tar_digest=%s\n' "$digest"
+            printf 'cache_key=qualified-erp-images-%s-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$CANDIDATE"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Upload qualified staging images
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
-        uses: actions/upload-artifact@v4
+      - name: Hand off the tested image archive within this workflow run
+        if: ${{ steps.qualified.outcome == 'success' }}
+        uses: actions/cache/save@v4
         with:
-          name: erp-staging-images-${{ github.event.pull_request.head.sha }}
-          path: ${{ runner.temp }}/erp-staging-images/
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
+          path: ${{ runner.temp }}/erp-staging-images/erp-images.tar.gz
+          key: ${{ steps.qualified.outputs.cache_key }}
 
       - name: Build & Push ERP API image to GHCR (release tag)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -233,3 +245,79 @@ jobs:
             ghcr.io/nguyentrieu210/openviet-erp-web:latest
           cache-from: type=gha,scope=erp-web
           cache-to: type=gha,scope=erp-web,mode=max
+
+  staging-delivery:
+    name: Deliver qualified ERP images to a private staging draft
+    needs: docker
+    if: ${{ github.repository == 'nguyentrieu210/OpenViet-ERP' && github.event_name == 'pull_request' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' && needs.docker.outputs.candidate == github.event.pull_request.head.sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/erp-staging-images/erp-images.tar.gz
+          key: ${{ needs.docker.outputs.cache_key }}
+          fail-on-cache-miss: true
+
+      - name: Verify qualified archive and both OCI image IDs
+        env:
+          CANDIDATE: ${{ needs.docker.outputs.candidate }}
+          TAR_DIGEST: ${{ needs.docker.outputs.tar_digest }}
+          API_IMAGE_ID: ${{ needs.docker.outputs.api_image_id }}
+          WEB_IMAGE_ID: ${{ needs.docker.outputs.web_image_id }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$TAR_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$API_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ && "$WEB_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP/erp-staging-images"
+          printf '%s  erp-images.tar.gz\n' "$TAR_DIGEST" | sha256sum -c -
+          docker load -i erp-images.tar.gz
+          test "$(docker image inspect -f '{{.Id}}' "erp-api:qa-$CANDIDATE")" = "$API_IMAGE_ID"
+          test "$(docker image inspect -f '{{.Id}}' "erp-web:qa-$CANDIDATE")" = "$WEB_IMAGE_ID"
+          printf 'Verified tested API %s and Web %s image IDs\n' "$API_IMAGE_ID" "$WEB_IMAGE_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload only to an unpublished private GitHub draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE: ${{ needs.docker.outputs.candidate }}
+          TAR_DIGEST: ${{ needs.docker.outputs.tar_digest }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          test "$repo" = nguyentrieu210/OpenViet-ERP
+          test "$(gh api "repos/$repo" --jq .visibility)" = private
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$TAR_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          draft_tag="erp-staging-draft-$CANDIDATE"
+          ensure_no_tag() {
+            gh api "repos/$repo/git/matching-refs/tags/$draft_tag" | jq -e --arg ref "refs/tags/$draft_tag" 'all(.[]; .ref != $ref)' >/dev/null
+          }
+          ensure_no_tag
+          release=$(gh api --paginate --slurp "repos/$repo/releases?per_page=100" | jq -c --arg tag "$draft_tag" '[.[][] | select(.tag_name == $tag)] | if length == 0 then null elif length == 1 then .[0] else error("duplicate delivery drafts") end')
+          if [[ "$release" == null ]]; then
+            release=$(gh api --method POST "repos/$repo/releases" \
+              --raw-field tag_name="$draft_tag" --raw-field name="Private ERP staging $CANDIDATE" \
+              --raw-field body="GitHub-verified ERP candidate $CANDIDATE. Image archive SHA-256 $TAR_DIGEST. Keep this staging draft unpublished." \
+              --field draft=true --field prerelease=true)
+          fi
+          check_draft() {
+            jq -e --arg tag "$draft_tag" '.tag_name == $tag and .draft and .prerelease and .published_at == null' >/dev/null
+          }
+          check_draft <<< "$release"
+          ensure_no_tag
+          release_id=$(jq -er .id <<< "$release")
+          [[ "$release_id" =~ ^[0-9]+$ ]]
+          asset=$(jq -c '[.assets[] | select(.name == "erp-images.tar.gz")] | if length == 0 then null elif length == 1 then .[0] else error("duplicate image assets") end' <<< "$release")
+          if [[ "$asset" == null ]]; then
+            asset=$(curl --fail-with-body --silent --show-error --max-time 360 --request POST \
+              --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' \
+              --header 'Content-Type: application/gzip' --data-binary "@$RUNNER_TEMP/erp-staging-images/erp-images.tar.gz" \
+              "https://uploads.github.com/repos/$repo/releases/$release_id/assets?name=erp-images.tar.gz")
+          fi
+          jq -e --arg digest "sha256:$TAR_DIGEST" '.state == "uploaded" and .digest == $digest' <<< "$asset" >/dev/null
+          asset_id=$(jq -er .id <<< "$asset")
+          gh api "repos/$repo/releases/$release_id" | check_draft
+          ensure_no_tag
+          printf 'Private unpublished draft %s, asset %s, SHA-256 %s\n' "$release_id" "$asset_id" "$TAR_DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Asset API: https://api.github.com/repos/%s/releases/assets/%s\n' "$repo" "$asset_id" | tee -a "$GITHUB_STEP_SUMMARY"
