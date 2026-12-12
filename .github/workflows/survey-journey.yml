@@ -1,0 +1,93 @@
+name: Survey integration build preflight
+on:
+  push:
+    branches: [qa/p1-journey-20261212]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: survey-stage-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TERM_COLOR: never
+      COMPOSE_PROJECT_NAME: openvietgis-survey-assignment-ci
+      OPENVIETGIS_TEST_DATABASE_URL: postgresql+psycopg://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
+      OVG085_TEST_ISOLATED: '1'
+      OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
+      OVG_HN_TEST_ADMIN_URL: postgres://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
+      GIS_REV: 'fbdd38ec432a6a2d1d4a3a0bd1cd649d179139bd'
+      FRAMEWORK_REV: 'cb50ef8745475aa9a34abe6dce0a13ab41550f31'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: nguyentrieu210/OpenVietGis
+          ref: ${{ env.GIS_REV }}
+          persist-credentials: false
+          path: .stage/gis
+      - uses: actions/checkout@v4
+        with:
+          repository: nguyentrieu210/OpenViet-Framework
+          ref: ${{ env.FRAMEWORK_REV }}
+          persist-credentials: false
+          path: .stage/framework
+      - name: Check pinned revisions
+        run: |
+          test "$(git -C .stage/gis rev-parse HEAD)" = "$GIS_REV"
+          test "$(git -C .stage/framework rev-parse HEAD)" = "$FRAMEWORK_REV"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'ERP %s • Framework %s • GIS %s\n' "$GITHUB_SHA" "$FRAMEWORK_REV" "$GIS_REV" >> "$GITHUB_STEP_SUMMARY"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            .stage/framework -> target
+            .stage/gis -> target
+          key: survey-journey-v1
+          cache-on-failure: true
+      - name: Prepare native dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install --no-install-recommends -y libgdal-dev gdal-bin
+          sudo apt-get clean
+          df -h /
+      - name: Build the GIS test service, relay and migration runner
+        working-directory: .stage/gis
+        run: |
+          cargo build --locked -p ovg-storage --bin ovg-migrate -p ovg-ops --bin ovg-ops
+          cargo test --locked -p openvietgis-api-rust --test house_numbering_integration --no-run
+      - name: Build Framework receiver
+        working-directory: .stage/framework
+        run: cargo build --locked -p ovf-server --bin ovf-server
+      - name: Build ERP service and production web application
+        run: |
+          cargo build --locked -p ovf-erp-server --bin ovf-erp-server
+          corepack enable
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm typecheck
+          corepack pnpm build
+          npm install --prefix "$RUNNER_TEMP/survey-tools" --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          df -h /
+      - name: Prepare disposable PostGIS and validate readiness
+        working-directory: .stage/gis
+        run: |
+          docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
+          test -x target/debug/ovg-ops
+          test -x target/debug/ovg-migrate
+      - name: Drop only the ephemeral job stack
+        if: always()
+        working-directory: .stage/gis
+        run: docker compose -f infra/dev/compose.yaml down --volumes
