@@ -20,6 +20,7 @@ jobs:
           import assert from 'node:assert/strict';
           process.on('unhandledRejection',()=>{console.error('Asynchronous stage request failed'); process.exit(1)});
           process.on('uncaughtException',e=>{console.error('Stage terminated',e.name); process.exit(1)});
+          console.log('Integrated P0 GIS fbdd38ec Framework cb50ef87 ERP 23745c91');
           const origin='https://dev.openvietgis.cloud';
           const password=process.env.STAGE;
           assert(password);
@@ -132,7 +133,7 @@ jobs:
             console.log('Module activation',activate.status());
             assert([201,409].includes(activate.status()));
             const areas=await api(mod+'/areas');
-            const area=areas.items.find(a=>a.name==='P0 main fbdd38ec')??await api(mod+'/areas','POST',{name:'P0 main fbdd38ec',kind:'custom'},csrf);
+            const area=areas.items.find(a=>a.name==='P0 ERP 23745c91')??await api(mod+'/areas','POST',{name:'P0 ERP 23745c91',kind:'custom'},csrf);
             assert(area.id && who.id);
             const assignments=await api(mod+'/assignments');
             const assignment=assignments.items.find(a=>a.scope_id===area.id)??await api(mod+'/assignments','POST',{scope_kind:'area',scope_id:area.id,assignee_actor_id:who.id,starts_on:'2026-12-12',target_count:1},csrf);
