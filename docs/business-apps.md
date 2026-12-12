@@ -18,7 +18,7 @@ Mặc định máy chủ bật cả sáu ứng dụng. Đặt biến môi trư�
 - Chấm công, Đề nghị thanh toán và Văn phòng số dùng danh mục Nhân sự. Chi khảo sát GIS cần Đề nghị thanh toán. Chức năng quyết toán khảo sát có khóa xác thực yêu cầu bật cả Kế toán và Chi khảo sát GIS.
 - Máy chủ chỉ đăng ký biểu mẫu và tuyến API chuyên biệt của các ứng dụng đã bật. Tắt ứng dụng giữ nguyên dữ liệu lưu trong PostgreSQL. Cấu hình áp dụng cho toàn bộ tiến trình API. Vẫn cần phân quyền người dùng, tổ chức và hồ sơ ở máy chủ.
 - API và web cần phát hành cùng phiên bản. Web đọc danh sách từ `GET /api/erp/apps`. Mã ứng dụng trên thanh điều hướng khác với vùng tên lưu trữ. Khi bật đủ sáu ứng dụng, `/api/health` báo ba nhóm metadata gồm `erp_core`, `hrm` và `digital_office`. Kế toán và GIS có dịch vụ riêng. Các định nghĩa chi phí trong `modules/expenses/doctypes.json` được ghép vào `erp_core` để giữ nguyên mã phiếu, dòng chi, quyền và tham chiếu GIS.
-- Bản vá pnpm trong `patches/` bổ sung trang chủ và điều hướng theo URL cho Workbench chạy độc lập. Khi nâng Framework, kiểm tra lại bản vá. Phiên bản nhúng trong cổng Framework có thể nạp `ERP_WORKSPACES` từ `apps/web/src/business/catalog.ts` sau khi lọc theo danh sách ứng dụng máy chủ trả về.
+- Mã giao diện nằm trong OpenViet-Framework tại `apps/web/src/erp`. Lệnh `corepack pnpm build` tải commit `frameworkWeb` từ `package.json`, kiểm tra mã commit và dùng lockfile của Framework để dựng giao diện ERP. Thư mục `apps/web/dist` chỉ chứa kết quả dựng. Khi thay đổi giao diện, sửa trong Framework rồi kiểm thử với API trước khi cập nhật commit được ghim.
 
 ## Kiểm thử cục bộ
 
