@@ -159,13 +159,14 @@ try {
   assert.equal(await erpPage.evaluate(() => window.opener === null), true);
   assert.equal((await readLink()).linked, null);
 
-  await erpPage.getByRole('button', { name: 'Đăng nhập JWT', exact: true }).click();
+  const erpBanner = erpPage.getByRole('banner');
+  await erpBanner.getByRole('button', { name: 'Đăng nhập JWT', exact: true }).click();
   const sessionDialog = erpPage.getByRole('dialog', { name: 'Phiên xác thực (Bearer JWT)' });
   await sessionDialog.getByLabel('Bearer JWT Token', { exact: true }).fill(admin);
   await sessionDialog.getByRole('button', { name: 'Xác minh & Áp dụng', exact: true }).click();
   await expect(sessionDialog.getByText('staging-admin', { exact: true })).toBeVisible();
   await sessionDialog.getByRole('button', { name: 'Đóng (Esc)', exact: true }).click();
-  await expect(erpPage.getByRole('button', { name: 'staging-admin (admin)', exact: true })).toBeVisible();
+  await expect(erpBanner.getByRole('button', { name: 'staging-admin (admin)', exact: true })).toBeVisible();
   await erpPage.getByRole('navigation', { name: 'Phân hệ và DocType' }).getByRole('button', { name: /Chi khảo sát GIS/ }).click();
   const claimPicker = erpPage.getByLabel(/Phiếu đề nghị thanh toán/);
   const projectPicker = erpPage.getByLabel(/Dự án GIS/);

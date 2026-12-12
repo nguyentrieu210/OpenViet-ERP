@@ -127,6 +127,7 @@ jobs:
         with:
           workspaces: .qa-gis-source -> target
           key: gis-erp-oidc
+          cache-on-failure: true
 
       - name: Build the exact GIS Rust API and migration runner
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}

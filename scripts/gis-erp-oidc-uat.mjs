@@ -51,7 +51,8 @@ async function gisLogin(context, identity, returnTo) {
 }
 
 async function erpLogin(page, identity, expectedAudience) {
-  await page.getByRole('button', { name: 'Đăng nhập JWT', exact: true }).click();
+  const banner = page.getByRole('banner');
+  await banner.getByRole('button', { name: 'Đăng nhập JWT', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Phiên xác thực (Bearer JWT)' });
   const authorization = page.waitForRequest(request => {
     const url = new URL(request.url());
@@ -79,7 +80,7 @@ async function erpLogin(page, identity, expectedAudience) {
   assert([claims.aud].flat().includes(expectedAudience));
   assert(![claims.aud].flat().includes('openvietgis'), 'The ERP access token is app scoped');
   await expect(page).toHaveURL(erpOrigin + '/');
-  await expect(page.getByRole('button', { name: `${identity.subject} (admin)`, exact: true })).toBeVisible();
+  await expect(banner.getByRole('button', { name: `${identity.subject} (admin)`, exact: true })).toBeVisible();
   return bearer;
 }
 
@@ -140,6 +141,7 @@ try {
   assert.equal(catalog.organization_id, organizationId);
   assert.equal(catalog.project_id, projectId);
   assert.equal(catalog.default_write_policy, 'deny');
+  console.log('PASS: real GIS session established with OIDC; authorized project catalog loaded from PostGIS');
   await ownerPage.getByRole('button', { name: 'Kết nối phần mềm', exact: true }).click();
   const handoff = ownerPage.getByRole('link', { name: erpLinkName, exact: true });
   await expect(handoff).toHaveAttribute('href', landingUrl);
@@ -151,6 +153,7 @@ try {
   await expect(erpPage).toHaveURL(landingUrl);
   assert.equal(passwordSubmissions.length, 1);
   assert.deepEqual(browserWrites, []);
+  console.log('PASS: GIS opened ERP without a cookie, bearer token or referrer and did not write');
 
   const ownerBearer = await erpLogin(erpPage, stage.owner, stage.erpAudience);
   assert.equal(passwordSubmissions.length, 1, 'ERP reused the genuine IdP login without resending GIS credentials');
