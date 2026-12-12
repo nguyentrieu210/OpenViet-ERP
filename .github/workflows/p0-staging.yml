@@ -37,7 +37,22 @@ jobs:
           assert.equal(fw.platform,'OpenVietFramework');
           assert.equal(fw.storage_backend,'postgres');
           assert.equal(fw.auth_mode,'oidc_jwks');
-          // STAGED_SERVICES
+          const ready=await (await get('/api/v1/health/ready')).json();
+          assert.equal(ready.status,'ready');
+          assert.equal(ready.database,'ready');
+          const me=await get('/api/v1/me',401);
+          assert.match(me.headers.get('content-type'),/json/);
+          const providers=await (await get('/api/v1/auth/providers')).json();
+          assert.deepEqual(providers.map(p=>p.id),['rauthy']);
+          const login=await fetch(origin+'/api/v1/auth/login/rauthy?return_to=/',{headers,redirect:'manual'});
+          console.log('PKCE redirect',login.status);
+          assert([302,303,307].includes(login.status));
+          const next=new URL(login.headers.get('location'));
+          assert(next.origin===origin && next.pathname==='/auth/v1/oidc/authorize');
+          assert(next.searchParams.get('code_challenge_method')==='S256');
+          assert(next.searchParams.get('redirect_uri')===origin+'/api/v1/auth/callback/rauthy');
+          assert(next.searchParams.get('client_id')==='openvietgis');
+          // ERP_SERVICES
           for (const path of ['/','/login','/workbench']) {
             const doc=await get(path,200,{...headers,Accept:'text/html'});
             assert.match(doc.headers.get('cache-control'),/no-store/);
@@ -51,7 +66,7 @@ jobs:
             const errors=[];
             page.on('websocket',ws=>{if(ws.url().startsWith('wss://dev.openvietgis.cloud/__ovg_hmr'))ws.on('framereceived',e=>{if(String(e.payload).includes('"connected"'))connected=true})});
             page.on('pageerror',e=>{errors.push(e.name);console.log(e.name,e.message.split('?')[0].slice(0,150))});
-            page.on('response',r=>{if(r.status()>=400 && r.status()!==401)console.log(r.status(),new URL(r.url()).pathname.slice(-100))});
+            page.on('response',r=>{if(r.status()>=400 && r.status()!==401 && new URL(r.url()).origin===origin)errors.push([r.status(),new URL(r.url()).pathname.slice(-100)])});
             await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:160000});
             await page.waitForFunction(()=>document.querySelector('#root')?.innerText.trim().length>10,undefined,{timeout:60000});
             await page.waitForTimeout(3500);
