@@ -25,6 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - uses: docker/setup-buildx-action@v3
 
@@ -138,13 +139,46 @@ jobs:
           sudo apt-get install -y --no-install-recommends libgdal-dev gdal-bin
           cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust -p ovg-storage --bin ovg-migrate
 
-      - name: Accept real GIS and ERP sessions on isolated RS256 OIDC staging
+      - name: Accept real GIS and ERP sessions with isolated Keycloak OIDC
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         env:
           ERP_GIS_BROWSER_SOURCE: ${{ github.workspace }}/.qa-gis-source
         run: |
           printf '127.0.0.2 gis.openviet.test\n' | sudo tee -a /etc/hosts >/dev/null
-          node scripts/gis-erp-oidc-uat.mjs
+          node scripts/gis-erp-oidc-uat.mjs keycloak
+
+      - name: Accept real GIS and ERP sessions and approvals with isolated Rauthy OIDC
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          ERP_GIS_BROWSER_SOURCE: ${{ github.workspace }}/.qa-gis-source
+        run: node scripts/gis-erp-oidc-uat.mjs rauthy
+
+      - name: Package qualified ERP images for isolated staging
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$CANDIDATE" = "$(git rev-parse HEAD^2)"
+          git diff --exit-code "$CANDIDATE" HEAD
+          qa_dir="$RUNNER_TEMP/erp-staging-images"
+          mkdir -p "$qa_dir"
+          docker tag erp-api:ci "erp-api:qa-$CANDIDATE"
+          docker tag erp-web:ci "erp-web:qa-$CANDIDATE"
+          (cd "$qa_dir"; docker save "erp-api:qa-$CANDIDATE" "erp-web:qa-$CANDIDATE" | gzip -1 > erp-images.tar.gz; sha256sum erp-images.tar.gz > erp-images.tar.gz.sha256)
+          printf 'ERP staging images: erp-api:qa-%s, erp-web:qa-%s\n' "$CANDIDATE" "$CANDIDATE" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Built tree: %s\n' "$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$qa_dir/erp-images.tar.gz.sha256"
+
+      - name: Upload qualified staging images
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: erp-staging-images-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/erp-staging-images/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
 
       - name: Build & Push ERP API image to GHCR (release tag)
         if: startsWith(github.ref, 'refs/tags/v')

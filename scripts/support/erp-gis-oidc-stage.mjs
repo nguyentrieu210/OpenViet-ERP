@@ -7,11 +7,12 @@ import { createServer } from 'node:http';
 import { get } from 'node:https';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { rauthyIssuer, rauthyProviderKey, rauthyScope, startRauthyProvider } from './rauthy-provider.mjs';
 
 export const gisOrigin = 'https://gis.openviet.test';
 export const erpOrigin = 'https://127.0.0.1:44174';
-export const issuer = 'https://localhost:18443/realms/openviet-uat';
-export const providerKey = 'uat';
+const keycloakIssuer = 'https://localhost:18443/realms/openviet-uat';
+const keycloakProviderKey = 'uat';
 export const organizationId = '33333333-3333-4333-8333-333333333333';
 export const projectId = '44444444-4444-4444-8444-444444444444';
 export const projectLabel = 'Synthetic survey project';
@@ -19,10 +20,29 @@ export const workspacePath = `/app/organizations/${organizationId}/projects/${pr
 export const projectApiPath = `/api/v1/organizations/${organizationId}/projects/${projectId}`;
 const gisClientId = 'openvietgis';
 const erpClientId = 'openviet-erp';
-const erpAudience = 'ovf-api';
-
 const secret = () => randomBytes(24).toString('hex');
-const makeIdentity = (username, subject, userId, tenant, role) => ({ username, subject, userId, tenant, role, password: secret() });
+const makeIdentity = (username, subject, userId, tenant, role, erpRole = 'admin') => ({
+  username, subject, userId, tenant, role, erpRole, email: `${username}@openviet.test`, password: `Aa1!${secret()}`,
+});
+
+function providerDefinition(provider) {
+  if (provider === 'rauthy') {
+    return {
+      provider, issuer: rauthyIssuer, providerKey: rauthyProviderKey, erpAudience: erpClientId,
+      discoveryUrl: rauthyIssuer + '.well-known/openid-configuration',
+      authorizeUrl: rauthyIssuer + 'oidc/authorize', tokenUrl: rauthyIssuer + 'oidc/token', jwksUrl: rauthyIssuer + 'oidc/certs',
+      scopes: `openid profile email ${rauthyScope}`,
+    };
+  }
+  assert.equal(provider, 'keycloak');
+  const keycloakOidc = keycloakIssuer + '/protocol/openid-connect/';
+  return {
+    provider, issuer: keycloakIssuer, providerKey: keycloakProviderKey, erpAudience: 'ovf-api',
+    discoveryUrl: keycloakIssuer + '/.well-known/openid-configuration',
+    authorizeUrl: keycloakOidc + 'auth', tokenUrl: keycloakOidc + 'token', jwksUrl: keycloakOidc + 'certs',
+    scopes: 'openid profile email',
+  };
+}
 
 function accessAttribute(name, multivalued = false) {
   return {
@@ -39,7 +59,7 @@ function accessAttribute(name, multivalued = false) {
   };
 }
 
-function realmImport(gisClientSecret, identities) {
+function realmImport(gisClientSecret, identities, { providerKey, erpAudience }) {
   const oidcClient = {
     protocol: 'openid-connect',
     enabled: true,
@@ -83,15 +103,15 @@ function realmImport(gisClientSecret, identities) {
         ],
       },
     ],
-    users: identities.map(({ username, subject, tenant, password }) => ({
+    users: identities.map(({ username, email, subject, tenant, password, erpRole }) => ({
       id: subject,
       username,
       enabled: true,
-      email: `${username}@openviet.test`,
+      email,
       emailVerified: true,
       firstName: 'Synthetic',
       lastName: username,
-      attributes: { tenant_id: [tenant], roles: ['admin'] },
+      attributes: { ...(tenant && { tenant_id: [tenant] }), roles: [erpRole] },
       credentials: [{ type: 'password', value: password, temporary: false }],
     })),
   };
@@ -118,8 +138,7 @@ function getTrustedJson(url, ca) {
   });
 }
 
-async function waitForDiscovery(ca) {
-  const endpoint = issuer + '/.well-known/openid-configuration';
+async function waitForDiscovery(endpoint, ca) {
   for (let attempt = 0; attempt < 90; attempt += 1) {
     try {
       return await getTrustedJson(endpoint, ca);
@@ -130,10 +149,17 @@ async function waitForDiscovery(ca) {
   }
 }
 
-export async function startErpOidcStage(directory, gisSource) {
+export async function startErpOidcStage(directory, gisSource, provider) {
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Requires a disposable GitHub Actions runner');
-  const owner = makeIdentity('survey-owner', '71111111-1111-4111-8111-111111111111', '81111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111', 'owner');
-  const outsider = makeIdentity('survey-outsider', '72222222-2222-4222-8222-222222222222', '82222222-2222-4222-8222-222222222222', '22222222-2222-4222-8222-222222222222', 'outsider');
+  const oidc = providerDefinition(provider);
+  const subject = uuid => provider === 'rauthy' ? uuid.replaceAll('-', '').slice(0, 24) : uuid;
+  const tenant = '11111111-1111-4111-8111-111111111111';
+  const owner = makeIdentity('survey-owner', subject('71111111-1111-4111-8111-111111111111'), '81111111-1111-4111-8111-111111111111', tenant, 'owner');
+  const outsider = makeIdentity('survey-outsider', subject('72222222-2222-4222-8222-222222222222'), '82222222-2222-4222-8222-222222222222', '22222222-2222-4222-8222-222222222222', 'outsider');
+  const approver = makeIdentity('survey-approver', subject('73333333-3333-4333-8333-333333333333'), null, tenant, null, 'approver');
+  const unassigned = makeIdentity('survey-unassigned', subject('74444444-4444-4444-8444-444444444444'), null, null, null, 'user');
+  const unmappedRole = makeIdentity('survey-other-role', subject('75555555-5555-4555-8555-555555555555'), null, tenant, null, 'user');
+  const identities = provider === 'rauthy' ? [owner, outsider, approver, unassigned, unmappedRole] : [owner, outsider];
   const gisClientSecret = secret();
   const mapped = { label: projectLabel, reference: { version: 1, organization_id: organizationId, project_id: projectId } };
   const caFile = join(directory, 'ca.crt');
@@ -146,7 +172,9 @@ export async function startErpOidcStage(directory, gisSource) {
     '-days', '1', '-extfile', 'tls.ext', '-out', 'tls.crt'], { cwd: directory, stdio: 'ignore' });
   // Keycloak runs as an unprivileged container user; individual files are mounted read-only from the runner's private temp dir.
   await chmod(join(directory, 'tls.key'), 0o644);
-  await writeFile(join(directory, 'realm.json'), JSON.stringify(realmImport(gisClientSecret, [owner, outsider])), { mode: 0o644 });
+  if (provider === 'keycloak') {
+    await writeFile(join(directory, 'realm.json'), JSON.stringify(realmImport(gisClientSecret, identities, oidc)), { mode: 0o644 });
+  }
   const ca = await readFile(caFile);
   const env = {
     ...process.env,
@@ -156,38 +184,43 @@ export async function startErpOidcStage(directory, gisSource) {
     ERP_QA_GIS_DIST: join(gisSource, 'dist', 'web'),
     ERP_QA_GIS_ORIGIN: gisOrigin,
     ERP_QA_GIS_PROJECTS: JSON.stringify([{ tenant_id: owner.tenant, project: mapped }]),
-    ERP_QA_ISSUER: issuer,
-    ERP_QA_AUDIENCE: erpAudience,
+    ERP_QA_ISSUER: oidc.issuer,
+    ERP_QA_AUDIENCE: oidc.erpAudience,
     ERP_QA_CLIENT_ID: erpClientId,
-    ERP_QA_AUTHORIZE_URL: issuer + '/protocol/openid-connect/auth',
-    ERP_QA_TOKEN_URL: issuer + '/protocol/openid-connect/token',
+    ERP_QA_AUTHORIZE_URL: oidc.authorizeUrl,
+    ERP_QA_TOKEN_URL: oidc.tokenUrl,
+    ERP_QA_SCOPES: oidc.scopes,
   };
   const projectName = `erp-gis-oidc-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
   const compose = (...args) => execFileSync('docker', ['compose', '--project-name', projectName,
     '-f', 'deploy/qa/gis-erp-oidc.compose.yaml', ...args], { env, stdio: ['ignore', 'pipe', 'inherit'], timeout: 180_000 });
   let jwks;
+  let rauthy;
   async function stop() {
     try {
       compose('down', '--volumes');
     } finally {
-      if (jwks?.listening) {
-        const closed = once(jwks, 'close');
-        jwks.close();
-        jwks.closeAllConnections();
-        await closed;
+      try { rauthy?.stop(); } finally {
+        if (jwks?.listening) {
+          const closed = once(jwks, 'close');
+          jwks.close();
+          jwks.closeAllConnections();
+          await closed;
+        }
       }
     }
   }
 
   try {
-    compose('up', '--detach', 'idp', 'postgres');
-    const discovery = await waitForDiscovery(ca);
-    assert.equal(discovery.issuer, issuer);
+    compose('up', '--detach', 'postgres', ...(provider === 'keycloak' ? ['idp'] : []));
+    if (provider === 'rauthy') rauthy = await startRauthyProvider({ directory, gisOrigin, erpOrigin, gisClientSecret, identities });
+    const discovery = await waitForDiscovery(oidc.discoveryUrl, ca);
+    assert.equal(discovery.issuer, oidc.issuer);
     assert.equal(discovery.authorization_endpoint, env.ERP_QA_AUTHORIZE_URL);
     assert.equal(discovery.token_endpoint, env.ERP_QA_TOKEN_URL);
-    assert.equal(discovery.jwks_uri, issuer + '/protocol/openid-connect/certs');
-    // Framework v1.2.1 uses bundled public roots. It can fetch over exact loopback HTTP;
-    // this relay reads only Keycloak's live discovery-selected JWKS using the runner's CA.
+    assert.equal(discovery.jwks_uri, oidc.jwksUrl);
+    // Framework uses public roots. This relay reads only the provider's live discovery-selected
+    // JWKS using the private CA, then serves it on exact loopback HTTP on this runner.
     jwks = createServer(async (request, response) => {
       if (request.method !== 'GET' || request.url !== '/jwks') {
         response.writeHead(404).end();
@@ -202,7 +235,7 @@ export async function startErpOidcStage(directory, gisSource) {
     });
     await once(jwks.listen(44177, '127.0.0.1'), 'listening');
     compose('up', '--detach', '--wait', '--wait-timeout', '120', 'api', 'web');
-    return { owner, outsider, gisClientSecret, caFile, mapped, erpAudience, stop };
+    return { ...oidc, owner, outsider, approver, unassigned, unmappedRole, gisClientSecret, caFile, mapped, stop };
   } catch (error) {
     try { console.error(compose('ps', '--all').toString()); } catch { /* Preserve the startup failure. */ }
     await stop();

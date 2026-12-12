@@ -160,7 +160,7 @@ try {
   assert.equal((await readLink()).linked, null);
 
   const erpBanner = erpPage.getByRole('banner');
-  await erpBanner.getByRole('button', { name: 'Đăng nhập JWT', exact: true }).click();
+  await erpBanner.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   const sessionDialog = erpPage.getByRole('dialog', { name: 'Phiên xác thực (Bearer JWT)' });
   await sessionDialog.getByLabel('Bearer JWT Token', { exact: true }).fill(admin);
   await sessionDialog.getByRole('button', { name: 'Xác minh & Áp dụng', exact: true }).click();
