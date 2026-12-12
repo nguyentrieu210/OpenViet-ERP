@@ -13,7 +13,7 @@ pub fn extract(rgba: &mut [u8], mask: &mut [u8], photo: bool) -> bool {
     if rgba.len() != PIXELS * 4 || mask.len() != PIXELS {
         return false;
     }
-    for (pixel, value) in rgba.chunks_exact_mut(4).zip(mask.iter_mut()) {
+    for (pixel, value) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(mask.iter_mut()) {
         if photo {
             let light = pixel[0].min(pixel[1]).min(pixel[2]);
             let opacity = 230u8.saturating_sub(light).min(185);
