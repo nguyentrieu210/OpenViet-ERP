@@ -55,7 +55,10 @@ jobs:
           assert(next.searchParams.get('code_challenge_method')==='S256');
           assert(next.searchParams.get('redirect_uri')===origin+'/api/v1/auth/callback/rauthy');
           assert(next.searchParams.get('client_id')==='openvietgis');
-          // ERP_SERVICES
+          const erp=await (await get('/__ovp0/erp')).json();
+          assert.equal(erp.platform,'OpenVietERP');
+          assert.equal(erp.storage_backend,'postgres');
+          assert.equal(erp.auth_mode,'oidc_jwks');
           for (const path of ['/','/login','/workbench']) {
             const doc=await get(path,200,{...headers,Accept:'text/html'});
             assert.match(doc.headers.get('cache-control'),/no-store/);
@@ -134,7 +137,7 @@ jobs:
             const assignment=assignments.items.find(a=>a.scope_id===area.id)??await api(mod+'/assignments','POST',{scope_kind:'area',scope_id:area.id,assignee_actor_id:who.id,starts_on:'2026-12-12',target_count:1},csrf);
             assert(assignment.id);
             console.log('Scoped assignment ready');
-            const apps=[['fw',19585,'openviet-framework','/auth/callback']];
+            const apps=[['fw',19585,'openviet-framework','/auth/callback'],['erp',19583,'openviet-erp','/']];
             for (const [key,port,client,callbackPath] of apps) {
               const app=await context.newPage();
               const base='https://127.0.0.1:'+port;
@@ -147,6 +150,8 @@ jobs:
               await app.route(base+'/**',async route=>{
                 try {
                 const req=route.request(),u=new URL(req.url());
+                // The HTTPS bridge forwards finite read requests, not browser event streams.
+                if(u.pathname==='/api/events')return route.abort('blockedbyclient');
                 if(req.method()!=='GET')return route.abort();
                 const bearer=await req.headerValue('authorization');
                 const target=prefix+u.pathname+(u.pathname.startsWith('/api/')?u.search:'');
@@ -195,7 +200,22 @@ jobs:
                   console.log('Viewer vs admin receipts',deniedAdmin.status);
                   assert.equal(deniedAdmin.status,403);
                 }
-                await app.waitForLoadState('networkidle');
+                const other=key==='fw'?'erp':'fw';
+                const denied=await fetch(origin+'/__ovp0/'+other+'/api/auth/me',{headers:{...headers,'X-Ovp0-Access':'Bearer '+at},redirect:'manual'});
+                console.log('Wrong audience',key,denied.status);
+                assert([401,403].includes(denied.status));
+                if(key==='erp'){
+                  const report=await fetch(prefix+'/api/accounting/reports/trial-balance?company=OVF-VN&as_of=2026-12-12',{headers:{...headers,'X-Ovp0-Access':'Bearer '+at},redirect:'manual'});
+                  console.log('Trial balance',report.status);
+                  assert.equal(report.status,200);
+                  const tb=await report.json();
+                  assert(tb.balanced && tb.tenant_id===user.tenant_id && tb.company_code==='OVF-VN');
+                  assert.equal(tb.as_of,'2026-12-12');
+                  assert.deepEqual(tb.rows,[]);
+                  console.log('VPS accounting read in isolated empty ledger passed');
+                }
+                await app.waitForLoadState('load');
+                await app.waitForTimeout(1200);
                 await app.unrouteAll({behavior:'wait'});
                 assert.deepEqual(routeErrors,[]);
                 await app.close();
