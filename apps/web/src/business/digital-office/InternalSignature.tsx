@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@arco-design/web-react';
 import { useWorkbench, type DocumentRecord } from '@openviet-framework/workbench';
 import './signature.css';
-import { Handwriting } from './Handwriting';
+import { PersonalInk } from './PersonalInk';
+import type { Placement } from './PlacementEditor';
+const PlacementEditor = lazy(() => import('./PlacementEditor'));
 
 interface Receipt {
   snapshot: string;
@@ -31,7 +33,7 @@ export function InternalSignature({ record }: { record: DocumentRecord }) {
   if (!principal || !authToken || workspaceActive === false || record.tenant_id !== principal.tenant_id ||
     record.app !== 'digital_office' || record.doctype !== 'OutgoingDocument' ||
     record.workflow_state !== 'approved' || record.status !== 'submitted') return null;
-  return <SignatureButton key={principal.user_id + ':' + record.id + ':' + record.version}
+  return <SignatureButton key={principal.tenant_id + ':' + principal.user_id + ':' + record.id + ':' + record.version}
     record={record} token={authToken} />;
 }
 
@@ -43,6 +45,7 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
   const [comparison, setComparison] = useState('');
   const [preview, setPreview] = useState('');
   const [ink, setInk] = useState('');
+  const [placement, setPlacement] = useState<Placement>();
   const dialog = useRef<HTMLDialogElement>(null);
   const root = '/api/erp/digital-office/outgoing/' + record.id + '/versions/' + record.version;
   const filename = 'Van-ban-di-' + record.id + '-v' + record.version;
@@ -67,6 +70,7 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
     const controller = new AbortController();
     setError('');
     setComparison('');
+    setPlacement(undefined);
     setInk('');
     setPreview('');
     setReceipt(undefined);
@@ -91,8 +95,7 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
     async function load() {
       const response = proof
         ? await request(root + '/signed.pdf', undefined, controller.signal)
-        : await request('/api/docs/digital_office/OutgoingDocument/' + record.id + '/print.pdf',
-          { expected_version: record.version, page_size: 'A4', title: 'Văn bản đi' }, controller.signal);
+        : await request(root + '/preview.pdf', undefined, controller.signal);
       const pdf = await response.blob();
       if (pdf.type !== 'application/pdf' || (proof && await digest(pdf) !== proof.pdf_sha256)) {
         throw Error('Tệp trả về không khớp với hồ sơ.');
@@ -107,11 +110,11 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
   }, [open, receipt, root, token]);
 
   async function confirm() {
-    if (!receipt?.can_sign || !preview || !ink || proof || busy) return;
+    if (!receipt?.can_sign || !preview || !ink || !placement || proof || busy) return;
     setBusy(true);
     setError('');
     try {
-      const response = await request(root + '/signing-source', { snapshot: receipt.snapshot, ink });
+      const response = await request(root + '/signing-source', { snapshot: receipt.snapshot, ink, placement });
       const signed: Receipt = await response.json();
       if (!signed.proof || signed.snapshot !== receipt.snapshot) throw Error('Cần kiểm tra lại hồ sơ.');
       setPreview('');
@@ -159,12 +162,16 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
           {comparison && <p role="status">{comparison}</p>}
         </> : receipt && !receipt.can_sign && <p>Chưa ký. Chỉ tài khoản đã duyệt văn bản và còn quyền duyệt mới có thể ký.</p>}
         <div className="office-sign-content">
-          {preview ? <iframe src={preview + '#toolbar=0&view=Fit'} title="Bản PDF văn bản đi" /> :
+          {preview && receipt?.can_sign && !proof ?
+            <Suspense fallback={<p>Đang mở trình ký…</p>}>
+              <PlacementEditor key={preview} url={preview} busy={busy} ink={ink} onPlace={setPlacement} />
+            </Suspense> :
+            preview ? <iframe src={preview + '#toolbar=0&view=Fit'} title="Bản PDF văn bản đi" /> :
             !error && <p>Đang mở văn bản…</p>}
           {receipt?.can_sign && !proof && <div>
-            <p>Ký bằng chuột, bút hoặc ngón tay trong khung dưới đây.</p>
-            <Handwriting onChange={setInk} busy={busy} />
-            <p>Khi xác nhận, nét ký của bạn sẽ hiện ở cuối trang cuối cùng của PDF. ERP lưu bản ký cùng tài khoản và thời gian ký.</p>
+            <h3>Chữ ký của tôi</h3>
+            <PersonalInk token={token} onChange={setInk} busy={busy} />
+            <p className="place-tip">Chọn trang ký. Kéo chữ ký hoặc chạm vào vị trí muốn ký trên PDF. Kéo góc dưới bên phải để đổi kích thước.</p>
           </div>}
         </div>
       </section>
@@ -174,7 +181,7 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
         {proof && <Button onClick={() => save(new Blob([JSON.stringify(receipt, null, 2)],
           { type: 'application/json' }), filename + '.json')}>Tải chữ ký rời</Button>}
         {receipt?.can_sign && !proof && <Button type="primary" loading={busy}
-          disabled={!preview || !ink || Boolean(error)} onClick={() => void confirm()}>Xác nhận ký nội bộ</Button>}
+          disabled={!preview || !ink || !placement || Boolean(error)} onClick={() => void confirm()}>Xác nhận ký nội bộ</Button>}
       </footer>
     </dialog>, document.body)}
   </>;

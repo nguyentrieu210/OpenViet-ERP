@@ -1,5 +1,59 @@
 use super::*;
 
+#[tokio::test]
+async fn personal_ink_is_scoped_to_current_user_and_tenant() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (app, verifier) = authenticated_erp_app(RateLimiter::new(100));
+    let tenant = Uuid::new_v4();
+    let issue = |tenant, user: &str| {
+        let actor = Principal::from_verified(tenant, user.into(), [Role::Admin]).unwrap();
+        verifier.issue_token(&actor, 300).unwrap()
+    };
+    let owner = issue(tenant, "owner");
+    let path = "/api/erp/digital-office/me/signature";
+    let mut pixels = vec![0u8; 540 * 180];
+    pixels[10..900].fill(255);
+    let ink = json!({"ink":STANDARD.encode(pixels)});
+    document_request(
+        &app,
+        &owner,
+        Method::PUT,
+        path,
+        json!({"user_id":"other","ink":ink["ink"]}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(
+        document_request(&app, &owner, Method::PUT, path, ink.clone(), StatusCode::OK).await,
+        ink
+    );
+    for other in [issue(tenant, "other"), issue(Uuid::new_v4(), "owner")] {
+        for method in [Method::GET, Method::DELETE] {
+            assert_eq!(
+                document_request(&app, &other, method, path, Value::Null, StatusCode::OK).await,
+                json!({"ink":null})
+            );
+        }
+    }
+    assert_eq!(
+        document_request(&app, &owner, Method::GET, path, Value::Null, StatusCode::OK).await,
+        ink
+    );
+    document_request(
+        &app,
+        &owner,
+        Method::DELETE,
+        path,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        document_request(&app, &owner, Method::GET, path, Value::Null, StatusCode::OK).await,
+        json!({"ink":null})
+    );
+}
+
 async fn document_request(
     app: &Router,
     token: &str,
@@ -183,7 +237,23 @@ async fn digital_office_isolates_drafts_and_requires_another_authorized_approver
             *pixel = 255;
         }
     }
-    let confirm = json!({"snapshot":prepared["snapshot"],"ink":STANDARD.encode(pixels)});
+    let placement = json!({"page":1,"x":0.55,"y":0.45,"width":0.31});
+    let confirm = json!({"snapshot":prepared["snapshot"],"ink":STANDARD.encode(pixels),"placement":placement});
+    for bad in [
+        json!({"page":2,"x":0.55,"y":0.45,"width":0.31}),
+        json!({"page":1,"x":0.92,"y":0.45,"width":0.31}),
+        json!({"page":1,"x":0.2,"y":0.92,"width":0.3}),
+    ] {
+        document_request(
+            &app,
+            &reviewer,
+            Method::POST,
+            &source,
+            json!({"snapshot":prepared["snapshot"], "ink":confirm["ink"],"placement":bad}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    }
     for bad in [
         "malformed".to_string(),
         STANDARD.encode(vec![0u8; 540 * 180]),
@@ -193,7 +263,7 @@ async fn digital_office_isolates_drafts_and_requires_another_authorized_approver
             &reviewer,
             Method::POST,
             &source,
-            json!({"snapshot":prepared["snapshot"], "ink":bad}),
+            json!({"snapshot":prepared["snapshot"], "ink":bad,"placement":placement}),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
@@ -210,7 +280,7 @@ async fn digital_office_isolates_drafts_and_requires_another_authorized_approver
         &reviewer,
         Method::POST,
         &source,
-        json!({"snapshot":"stale","ink":confirm["ink"]}),
+        json!({"snapshot":"stale","ink":confirm["ink"],"placement":placement}),
         StatusCode::CONFLICT,
     )
     .await;

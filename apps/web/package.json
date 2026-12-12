@@ -13,6 +13,8 @@
     "@openviet-framework/workbench": "github:nguyentrieu210/OpenViet-Framework#f2f7572fb2c0b8631707aadf2bae00094001d294&path:packages/workbench",
     "dockview": "8.11.0",
     "dockview-react": "8.11.0",
+    "interactjs": "1.10.29",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "signature_pad": "5.1.9"

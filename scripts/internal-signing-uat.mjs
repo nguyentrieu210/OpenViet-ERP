@@ -19,7 +19,7 @@ async function post(path, body, token) {
 }
 let doc = await post(root, { data: { document_no: '12/CV-VP', subject: 'Lịch họp điều hành tháng 12',
   recipient: 'Các phòng ban', issue_date: '2026-12-12', content: longDocument
-    ? Array.from({length:75}, (_,i) => 'Nội dung kiểm thử phân trang ' + (i + 1)).join('\n')
+    ? Array.from({length:112}, (_,i) => 'Nội dung kiểm thử phân trang ' + (i + 1)).join('\n')
     : 'Kính mời trưởng các phòng ban dự họp lúc 8 giờ ngày 15 tháng 12 tại phòng họp chính.' } }, author);
 const flow = root + '/' + doc.id + '/workflow';
 doc = await post(flow, { action: 'request_approval', expected_version: doc.version }, author);
@@ -28,7 +28,7 @@ const browser = await chromium.launch({ channel: process.env.ERP_BROWSER_CHANNEL
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
   page.on('response', r => { if (r.status() >= 400 && /digital-office|print\.pdf/.test(r.url())) console.error(r.status(),r.url()); });
   await page.addInitScript(({base, reviewer}) => {
     if (window.top === window && location.origin === base) sessionStorage.setItem('ovf:session:token', reviewer);
@@ -54,6 +54,7 @@ try {
     assert(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth));
   }
   async function stroke(points) {
+    await canvas.scrollIntoViewIfNeeded();
     const {x,y,width,height} = await canvas.boundingBox();
     for (const [i,[a,b]] of points.entries()) {
       await page.mouse.move(x + a * width / 540, y + b * height / 180, {steps:i ? 4 : 1});
@@ -82,6 +83,35 @@ try {
     await stroke(loop);
     await stroke([[83,149],[176,130],[234,122],[405,104],[460,92]]);
   }
+  await button('Lưu chữ ký của tôi').click();
+  await expect(button('Mẫu đã lưu')).toBeVisible();
+  if (!longDocument) {
+    await button('Đóng').click();
+    await open();
+    await button('Ký nội bộ').click();
+    await expect(button('Mẫu đã lưu')).toBeVisible();
+  } else {
+    await expect(dialog.getByLabel('Trang ký')).toHaveValue('3');
+    await dialog.getByLabel('Trang ký').selectOption('2');
+  }
+  await expect(confirm).toBeEnabled();
+  const mark = dialog.getByLabel('Di chuyển chữ ký');
+  await mark.scrollIntoViewIfNeeded();
+  const drag = async (locator,dx,dy) => {
+    const { x,y,width,height } = await locator.boundingBox();
+    await page.mouse.move(x + width / 2,y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + dx,y + height / 2 + dy,{steps:10});
+    await page.mouse.up();
+  };
+  const before = await mark.boundingBox();
+  await drag(mark,-52,-64);
+  await expect.poll(async () => (await mark.boundingBox()).x).toBeLessThan(before.x - 35);
+  await drag(dialog.getByTitle('Kéo để đổi kích thước'),18,5);
+  await expect.poll(async () => (await mark.boundingBox()).width).toBeGreaterThan(before.width + 10);
+  const rect = await mark.boundingBox(), paper = await dialog.getByTitle('Bản PDF văn bản đi').boundingBox();
+  console.log('PLACEMENT', JSON.stringify({ x:(rect.x-paper.x)/paper.width, y:(rect.y-paper.y)/paper.height,
+    width:rect.width/paper.width, page:await dialog.getByLabel('Trang ký').inputValue() }));
   if (process.env.ERP_SCREENSHOT_DIR) {
     await mkdir(process.env.ERP_SCREENSHOT_DIR, {recursive:true});
     await expect(confirm).toBeEnabled();
@@ -133,6 +163,12 @@ try {
   if (longDocument) await page.setViewportSize({width:1440,height:960});
   await open();
   await expect(button('Đã ký nội bộ')).toBeVisible();
+  await button('Chữ ký của tôi').click();
+  await expect(button('Xóa mẫu')).toBeVisible();
+  if (process.env.ERP_SCREENSHOT_DIR) await page.screenshot({path:join(process.env.ERP_SCREENSHOT_DIR,'Mau-ca-nhan.png')});
+  await button('Xóa mẫu').click();
+  await button('Xác nhận').click();
+  await expect(page.getByText('Đã xóa mẫu chữ ký.')).toBeVisible();
   assert.deepEqual(errors, []);
   console.log('PASS approval, handwriting, undo, image import, signed PDF, verification, tamper detection and reload');
 } finally { await browser.close(); }
