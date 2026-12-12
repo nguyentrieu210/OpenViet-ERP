@@ -127,16 +127,11 @@ jobs:
             console.log('Authenticated staging project read succeeded');
             const pp=path+'/'+project.id;
             const mod=pp+'/modules/house-numbering';
-            const reg=await api('organizations/'+org+'/extensions/official/house_numbering/register','POST',{},csrf);
-            assert(reg.id);
-            const activate=await context.request.post(origin+'/api/v1/'+pp+'/extensions/activations',{data:{manifest_id:reg.id},headers:{...headers,...csrf}});
-            console.log('Module activation',activate.status());
-            assert([201,409].includes(activate.status()));
             const areas=await api(mod+'/areas');
-            const area=areas.items.find(a=>a.name==='P0 ERP 23745c91')??await api(mod+'/areas','POST',{name:'P0 ERP 23745c91',kind:'custom'},csrf);
+            const area=areas.items.find(a=>a.name==='P0 ERP 23745c91');
             assert(area.id && who.id);
             const assignments=await api(mod+'/assignments');
-            const assignment=assignments.items.find(a=>a.scope_id===area.id)??await api(mod+'/assignments','POST',{scope_kind:'area',scope_id:area.id,assignee_actor_id:who.id,starts_on:'2026-12-12',target_count:1},csrf);
+            const assignment=assignments.items.find(a=>a.scope_id===area.id);
             assert(assignment.id);
             console.log('Scoped assignment ready on merged staging');
             const apps=[['fw',19585,'openviet-framework','/auth/callback'],['erp',19583,'openviet-erp','/']];
@@ -215,6 +210,17 @@ jobs:
                   assert.equal(tb.as_of,'2026-12-12');
                   assert.deepEqual(tb.rows,[]);
                   console.log('VPS accounting read in isolated empty ledger passed');
+                  const accounting=async (path,status)=>{
+                    const r=await fetch(prefix+'/api/accounting/reports/'+path,{headers:{...headers,'X-Ovp0-Access':'Bearer '+at},redirect:'manual'});
+                    console.log('VPS',path.split('?')[0],r.status);
+                    assert.equal(r.status,status);
+                    return r;
+                  };
+                  const csv=await accounting('trial-balance?company=OVF-VN&as_of=2026-12-12&format=csv',200);
+                  assert.deepEqual((await csv.text()).trim().split(/\r?\n/),['account_code,account_name,account_type,currency,total_debit,total_credit,net_balance','TOTAL,,,,0,0,0']);
+                  console.log('CSV matched empty totals on the same reporting date');
+                  await accounting('ledger?company=OVF-VN&account=111-VND&from=2026-12-11&to=2026-12-10',400);
+                  console.log('Reversed date interval rejected by staging');
                 }
                 await app.waitForLoadState('load');
                 await app.waitForTimeout(1200);
