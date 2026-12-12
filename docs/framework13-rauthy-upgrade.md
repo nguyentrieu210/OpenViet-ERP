@@ -1,10 +1,10 @@
 # Nâng cấp ERP lên Framework 1.3 và cấu hình Rauthy
 
-ERP ghim bốn crate Rust và Workbench vào commit Framework `712f3553c9ba1dd8f97da72c14ab179531414127`, có phiên bản workspace 1.3.0. Giữ cùng một commit khi cập nhật các dependency. GitHub Actions kiểm tra Workbench bằng lockfile ghim SHA và checksum của tarball, đồng thời dựng API Rust từ chính commit đó. Quy trình này không yêu cầu tạo tag Framework mới.
+ERP ghim bốn crate Rust và Workbench vào commit Framework `cb50ef8745475aa9a34abe6dce0a13ab41550f31`, có phiên bản workspace 1.3.0. Giữ cùng một commit khi cập nhật các dependency. GitHub Actions kiểm tra Workbench bằng lockfile ghim SHA và checksum của tarball, đồng thời dựng API Rust từ chính commit đó. Quy trình này không yêu cầu tạo tag Framework mới.
 
 ## Cấu hình Rauthy 0.38.0
 
-ERP và GIS có hai origin HTTPS và hai OAuth client riêng. Dùng discovery của đúng issuer và sao chép nguyên giá trị `issuer`, gồm dấu `/` cuối nếu có. Cấp token bằng RS256. Đặt `OVF_OIDC_JWKS_URL`, `OVF_OIDC_ISSUER`, `OVF_OIDC_AUDIENCE`, `OVF_OIDC_CLIENT_ID`, `OVF_OIDC_AUTHORIZE_URL`, `OVF_OIDC_TOKEN_URL` và `OVF_OIDC_SCOPES` trên API ERP. Hai cấu hình Compose ERP chuyển các biến đó cho API. Có thể dùng issuer được quản trị riêng mà không bật profile IdP của ERP. [Cấu hình nhận dạng Framework](https://github.com/nguyentrieu210/OpenViet-Framework/blob/712f3553c9ba1dd8f97da72c14ab179531414127/docs/identity.md)
+ERP và GIS có hai origin HTTPS và hai OAuth client riêng. Dùng discovery của đúng issuer và sao chép nguyên giá trị `issuer`, gồm dấu `/` cuối nếu có. Cấp token bằng RS256. Đặt `OVF_OIDC_JWKS_URL`, `OVF_OIDC_ISSUER`, `OVF_OIDC_AUDIENCE`, `OVF_OIDC_CLIENT_ID`, `OVF_OIDC_AUTHORIZE_URL`, `OVF_OIDC_TOKEN_URL` và `OVF_OIDC_SCOPES` trên API ERP. Hai cấu hình Compose ERP chuyển các biến đó cho API. Có thể dùng issuer được quản trị riêng mà không bật profile IdP của ERP. [Cấu hình nhận dạng Framework](https://github.com/nguyentrieu210/OpenViet-Framework/blob/cb50ef8745475aa9a34abe6dce0a13ab41550f31/docs/identity.md)
 
 | Thuộc tính | ERP | GIS |
 | --- | --- | --- |
