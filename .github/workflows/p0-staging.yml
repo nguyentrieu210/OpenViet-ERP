@@ -129,7 +129,9 @@ jobs:
               app.on('pageerror',e=>console.log(key,'client error',e.name));
               app.on('response',r=>{if(r.status()>=400)console.log(key,'response',r.status(),new URL(r.url()).pathname.slice(0,70))});
               // Read-only transport for loopback clients. Fetch every response from the isolated VPS.
+              const routeErrors=[];
               await app.route(base+'/**',async route=>{
+                try {
                 const req=route.request(),u=new URL(req.url());
                 if(req.method()!=='GET')return route.abort();
                 const bearer=await req.headerValue('authorization');
@@ -137,6 +139,11 @@ jobs:
                 const upstream=await fetch(target,{headers:{...headers,...(bearer?.startsWith('Bearer ')?{'X-Ovp0-Access':bearer}:{})},redirect:'manual'});
                 const safeHeaders={'Content-Type':upstream.headers.get('content-type')||'application/octet-stream','Cache-Control':'no-store'};
                 await route.fulfill({status:upstream.status,body:Buffer.from(await upstream.arrayBuffer()),headers:safeHeaders});
+                }catch(err) {
+                  console.log('Read-only transport error',key,err.name,new URL(route.request().url()).pathname);
+                  routeErrors.push(err.name);
+                  await route.abort().catch(()=>{});
+                }
               });
               const entry=base+(key==='fw'?'/login?next=%2Fapps':'/');
               await app.goto(entry);
@@ -170,9 +177,12 @@ jobs:
                 console.log(key,'SSO, isolated audience, tenant and viewer verified');
                 if(key==='fw')await app.getByRole('heading',{name:'Ứng dụng của bạn',exact:true}).waitFor();
                 // VERIFY_ACCOUNTING
+                await app.waitForLoadState('networkidle');
                 await app.unrouteAll({behavior:'wait'});
+                assert.deepEqual(routeErrors,[]);
                 await app.close();
               }catch(e){
+                await app.unrouteAll({behavior:"wait"});
                 console.log(key,'SSO browser stage failed',e.name, new URL(app.url()).pathname,await app.locator('button:visible').allTextContents().catch(()=>[]));
                 throw Error('SSO acceptance did not complete');
               }
