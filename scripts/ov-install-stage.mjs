@@ -1,7 +1,7 @@
 import {createRequire} from "node:module";
 import assert from "node:assert/strict";
 const {chromium}=createRequire(process.env.RUNNER_TEMP+'/ov-accept/package.json')('playwright-core');
-const [email,password,tenant]=process.env.OV_INSTALL_FIXTURE.split('|');
+const [email,password,tenant]=process.env.OV_INSTALL_FIXTURE.trim().split('|');
 const host='https://dev.openvietgis.cloud:',fw=host+'8443',erp=host+'2053',gis=host+'2083';
 let phase='launch';
 const pass=msg=>console.log('PASS '+msg);
@@ -38,6 +38,10 @@ try {
   await page.waitForURL(fw+'/marketplace');
   await card('erp').waitFor();
   pass('Framework admin in staging tenant');
+  if(process.env.LOGIN_ONLY==='1') {
+    await browser.close();
+    process.exit(0);
+  }
   step('Workbench App Manager');
   await page.goto(fw+'/admin');
   await page.locator('#workbench-nav').getByRole('button',{name:/Quản trị nền tảng/}).click();
