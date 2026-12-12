@@ -1,0 +1,34 @@
+{
+	auto_https off
+	admin off
+}
+
+https://127.0.0.1:44174 {
+	bind 127.0.0.1
+	tls /qa/tls.crt /qa/tls.key
+
+	@api path /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:44173
+	}
+	handle {
+		root * /srv/www
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+https://gis.openviet.test {
+	bind 127.0.0.2
+	tls /qa/tls.crt /qa/tls.key
+
+	@api path /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:44176
+	}
+	handle {
+		root * /srv/gis
+		try_files {path} /index.html
+		file_server
+	}
+}

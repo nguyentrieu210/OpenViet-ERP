@@ -29,23 +29,47 @@ interface ReferenceView {
 const PAGE_SIZE = 25;
 const CLAIMS_PATH = '/api/docs/erp_core/ExpenseClaim';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HANDOFF_KEY = 'openviet-erp:gis-project-handoff';
+const HANDOFF_MAX_AGE_MS = 10 * 60 * 1000;
 
 function projectKey(reference: ProjectReference): string {
   return reference.organization_id + '/' + reference.project_id;
 }
 
 function projectHint(): string | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || window.location.pathname !== '/') return null;
   const search = new URLSearchParams(window.location.search);
-  const [organization] = search.getAll('ovg_org');
-  const [project] = search.getAll('ovg_project');
-  if (
-    search.getAll('ovg_org').length !== 1 ||
-    search.getAll('ovg_project').length !== 1 ||
-    !UUID.test(organization ?? '') ||
-    !UUID.test(project ?? '')
-  ) return null;
-  return organization.toLowerCase() + '/' + project.toLowerCase();
+  const organizations = search.getAll('ovg_org');
+  const projects = search.getAll('ovg_project');
+  if (organizations.length || projects.length) {
+    const [organization] = organizations;
+    const [project] = projects;
+    const key = organizations.length === 1 && projects.length === 1 && UUID.test(organization) && UUID.test(project)
+      ? organization.toLowerCase() + '/' + project.toLowerCase()
+      : null;
+    try {
+      if (key) window.sessionStorage.setItem(HANDOFF_KEY, `${Date.now()}/${key}`);
+      else window.sessionStorage.removeItem(HANDOFF_KEY);
+    } catch {
+      // A blocked storage policy still allows a handoff in the current page.
+    }
+    return key;
+  }
+
+  // Capture the hint before the Workbench completes PKCE and clears its callback URL.
+  try {
+    const saved = window.sessionStorage.getItem(HANDOFF_KEY);
+    window.sessionStorage.removeItem(HANDOFF_KEY);
+    if (!saved || !search.has('code') || !search.has('state')) return null;
+    const [savedAt, organization, project, extra] = saved.split('/');
+    const age = Date.now() - Number(savedAt);
+    if (extra !== undefined || !UUID.test(organization) || !UUID.test(project) || !Number.isFinite(age) || age < 0 || age > HANDOFF_MAX_AGE_MS) {
+      return null;
+    }
+    return organization.toLowerCase() + '/' + project.toLowerCase();
+  } catch {
+    return null;
+  }
 }
 
 const landingProject = projectHint();

@@ -28,7 +28,7 @@ Compose truyền các biến tùy chọn và chạy migration `20001` khi tính 
 
 ## Hợp đồng
 
-- GIS mở trang ERP `/?ovg_org=<uuid>&ovg_project=<uuid>` bằng origin ERP đã được cấu hình. Hai giá trị là gợi ý lựa chọn có phạm vi phiên bản v1. Khi người dùng mở panel và chọn phiếu đã được cấp quyền, ERP chỉ chọn trước dự án có trong danh sách từ API. URL không tạo hoặc sửa phiếu.
+- GIS mở trang ERP `/?ovg_org=<uuid>&ovg_project=<uuid>` bằng origin ERP đã được cấu hình. Khi đăng nhập OIDC, ERP giữ hai UUID trong phiên của tab trong tối đa 10 phút và đọc một lần khi trình duyệt quay về callback. Khi người dùng mở panel và chọn phiếu đã được cấp quyền, ERP chỉ chọn trước dự án có trong danh sách từ API. URL không tạo hoặc sửa phiếu.
 - `GET /api/erp/expense-claims/{id}/gis-reference` kiểm tra phiên ERP và quyền đọc đúng phiếu. Phản hồi gồm phiên bản phiếu, danh sách tùy chọn nếu có quyền gắn, liên kết đã lưu hoặc chỉ báo ánh xạ đã bị thu hồi.
 - `PUT /api/erp/expense-claims/{id}/gis-reference` nhận `expected_expense_version` và `reference` theo cấu trúc v1 bên trên. Quyền cập nhật được kiểm tra ở API, phiếu phải còn ở trạng thái nháp ban đầu, và dự án phải khớp chính xác ánh xạ của tenant. Có thể gửi lại cùng tham chiếu trên cùng phiên bản nháp. Yêu cầu đổi dự án sau khi gắn hoặc lưu vào phiên bản phiếu đã cũ trả xung đột. Phiếu đã gửi duyệt vẫn có thể mở liên kết nếu còn quyền đọc.
 - Liên kết mở GIS theo đường dẫn `/app/organizations/{organization_id}/projects/{project_id}/map`. Trình duyệt mở GIS trong ứng dụng của GIS và GIS kiểm tra phiên, tổ chức và quyền dự án tại đích. Ánh xạ ERP chỉ cấp quyền lưu và xem tham chiếu trong ERP. Nó không cấp quyền GIS và không chứng minh người dùng đã từng mở dự án.
@@ -43,4 +43,4 @@ Trong cùng job của bản dựng ngoài release tag, workflow kiểm tra SHA G
 
 Ca thử trình duyệt chọn phiếu nháp đã lưu, kiểm tra UUID từ URL chỉ gợi ý dự án, hủy hộp thoại và xác nhận chưa có yêu cầu ghi. Sau khi xác nhận, ca thử đòi đúng một `PUT`, đọc lại liên kết bằng quyền viewer và kiểm tra phiên bản và trạng thái phiếu. Tìm các dòng `PASS` trong bước **Accept accounting recovery and GIS handoff in isolated staging**. Có thể chạy lại workflow trên đúng ref ERP để xác minh lại cặp commit.
 
-Nghiệm thu môi trường thử nghiệm dùng OIDC thật cần thêm hai lượt mở GIS với tài khoản có quyền và tài khoản đã bị thu hồi quyền. Ca Chromium trên CI xác minh giao diện, hợp đồng liên kết và lưu ERP. Phần xác thực GIS và chính sách GIS ở ca này dựa trên dữ liệu mô phỏng.
+Bước **Accept real GIS and ERP sessions on isolated RS256 OIDC staging** còn chạy Chromium với GIS Rust API, PostGIS, ERP và Keycloak 26.5.7 trên các địa chỉ loopback riêng. Dùng hai OIDC client và dữ liệu giả lập được tạo trong runner. Ca thử xác nhận luồng GIS → ERP → GIS, quyền tenant độc lập và việc mở lại dự án bằng cùng phiên sau khi thu hồi quyền GIS. Xem [cấu hình và phạm vi ca OIDC](./gis-real-stage.md).
