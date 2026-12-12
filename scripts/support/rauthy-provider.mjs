@@ -11,6 +11,7 @@ export const rauthyScope = 'ovf_tenant';
 
 export async function startRauthyProvider({ directory, gisOrigin, erpOrigin, gisClientSecret, identities }) {
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Requires a disposable GitHub Actions runner');
+  assert(/^[a-zA-Z0-9]{64}$/.test(gisClientSecret), 'Rauthy requires a 64-character confidential client secret');
   const bootstrap = join(directory, 'rauthy-bootstrap');
   const tls = join(directory, 'rauthy-tls');
   await Promise.all([mkdir(bootstrap), mkdir(tls)]);

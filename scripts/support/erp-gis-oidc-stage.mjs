@@ -160,7 +160,7 @@ export async function startErpOidcStage(directory, gisSource, provider) {
   const unassigned = makeIdentity('survey-unassigned', subject('74444444-4444-4444-8444-444444444444'), null, null, null, 'user');
   const unmappedRole = makeIdentity('survey-other-role', subject('75555555-5555-4555-8555-555555555555'), null, tenant, null, 'user');
   const identities = provider === 'rauthy' ? [owner, outsider, approver, unassigned, unmappedRole] : [owner, outsider];
-  const gisClientSecret = secret();
+  const gisClientSecret = randomBytes(32).toString('hex');
   const mapped = { label: projectLabel, reference: { version: 1, organization_id: organizationId, project_id: projectId } };
   const caFile = join(directory, 'ca.crt');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj',
