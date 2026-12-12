@@ -1,0 +1,40 @@
+name: App Manager GIS owner acceptance
+on:
+  push:
+    branches: [qa/app-manager-gis-20261212]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: nguyentrieu210/OpenViet-Framework
+          ref: 9a7781ff0cbd33be7d194244a88d41b581743f82
+          persist-credentials: false
+          path: .qa-framework
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .qa-framework -> target
+      - name: Run the pinned Framework server and web with Chromium
+        working-directory: .qa-framework
+        run: |
+          cargo build --locked -p ovf-server --bin ovf-server -p ovf-engine --bin ovf-cli
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm build
+          mkdir -p /tmp/browser
+          (cd /tmp/browser && npm init -y && npm install @playwright/test)
+          /tmp/browser/node_modules/.bin/playwright install --with-deps chromium
+          ln -s /tmp/browser/node_modules e2e/node_modules
+          corepack pnpm --filter @openviet-framework/web exec vite preview --host 127.0.0.1 --port 4173 >/tmp/vite.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          node ../scripts/app-manager-gis.mjs

@@ -9,7 +9,7 @@ export const rauthyIssuer = 'https://localhost:18443/auth/v1/';
 export const rauthyProviderKey = 'rauthy';
 export const rauthyScope = 'ovf_tenant';
 
-export async function startRauthyProvider({ directory, gisOrigin, erpOrigin, gisClientSecret, identities }) {
+export async function startRauthyProvider({ directory, gisOrigin, erpOrigin, gisClientSecret, identities, apiContainer }) {
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Requires a disposable GitHub Actions runner');
   assert(/^[a-zA-Z0-9]{64}$/.test(gisClientSecret), 'Rauthy requires a 64-character confidential client secret');
   const bootstrap = join(directory, 'rauthy-bootstrap');
@@ -73,7 +73,7 @@ node_id = 1
 nodes = ["1 localhost:8100 localhost:8200"]
 [server]
 scheme = 'https'
-port_https = 8443
+port_https = ${apiContainer ? 18443 : 8443}
 pub_url = 'localhost:18443'
 proxy_mode = false
 [tls]
@@ -116,7 +116,8 @@ enable = false
   };
   try {
     docker('run', '--detach', '--name', name, '--user', '10001:10001',
-      '--security-opt', 'no-new-privileges:true', '--cap-drop', 'ALL', '--publish', '127.0.0.1:18443:8443',
+      '--security-opt', 'no-new-privileges:true', '--cap-drop', 'ALL',
+      ...(apiContainer ? ['--network','container:'+apiContainer] : ['--publish','127.0.0.1:18443:8443']),
       ...['ENC_KEYS', 'ENC_KEY_ACTIVE', 'HQL_SECRET_RAFT', 'HQL_SECRET_API', 'BOOTSTRAP_ADMIN_PASSWORD_PLAIN'].flatMap(key => ['--env', key]),
       '--volume', `${config}:/app/config.toml:ro`, '--volume', `${bootstrap}:/app/bootstrap:ro`,
       '--tmpfs', '/app/data:uid=10001,gid=10001,mode=0700', '--volume', `${tls}:/app/tls:ro`, image);
