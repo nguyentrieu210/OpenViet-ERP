@@ -1,6 +1,7 @@
 import React from 'react';
 import { WorkbenchApp, type WorkbenchModuleExtension } from '@openviet-framework/workbench';
 import { AccountingPanel } from './components/AccountingPanel';
+import { GisExpensePanel } from './components/GisExpensePanel';
 
 const ERP_EXTENSIONS: WorkbenchModuleExtension[] = [
   {
@@ -12,6 +13,16 @@ const ERP_EXTENSIONS: WorkbenchModuleExtension[] = [
     keywords: ['accounting', 'ke toan', 'so cai', 'journal', 'trial balance', 'gl'],
     badge: 'GL',
     component: AccountingPanel,
+  },
+  {
+    id: 'gis-expenses',
+    title: 'Chi khảo sát GIS',
+    commandTitle: 'Chi khảo sát GIS',
+    commandSubtitle: 'Gắn tham chiếu dự án OpenVietGIS cho phiếu đề nghị thanh toán',
+    commandGroup: 'Phân hệ chuyên sâu',
+    keywords: ['gis', 'khảo sát', 'dự án', 'expense'],
+    badge: 'GIS',
+    component: GisExpensePanel,
   },
 ];
 

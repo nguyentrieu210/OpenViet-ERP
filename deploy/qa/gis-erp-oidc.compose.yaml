@@ -1,0 +1,68 @@
+services:
+  postgres:
+    image: postgres:17
+    network_mode: host
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-p", "44172"]
+    environment:
+      POSTGRES_DB: openviet_erp
+      POSTGRES_PASSWORD: ${ERP_QA_DB_ADMIN_PASSWORD:?}
+      POSTGRES_APP_PASSWORD: ${ERP_QA_DB_APP_PASSWORD:?}
+      PGPORT: '44172'
+    volumes:
+      - ../prod/init-rls-role.sh:/docker-entrypoint-initdb.d/01-role.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "44172", "-U", "postgres", "-d", "openviet_erp"]
+      interval: 2s
+      timeout: 2s
+      retries: 45
+
+  idp:
+    image: quay.io/keycloak/keycloak:26.5.7
+    network_mode: host
+    command:
+      - start-dev
+      - --import-realm
+      - --hostname=https://localhost:18443
+      - --http-host=127.0.0.1
+      - --http-enabled=false
+      - --https-port=18443
+      - --https-certificate-file=/qa/tls.crt
+      - --https-certificate-key-file=/qa/tls.key
+    volumes:
+      - ${ERP_QA_STAGE_DIR:?}/realm.json:/opt/keycloak/data/import/openviet-uat-realm.json:ro
+      - ${ERP_QA_STAGE_DIR:?}/tls.crt:/qa/tls.crt:ro
+      - ${ERP_QA_STAGE_DIR:?}/tls.key:/qa/tls.key:ro
+
+  api:
+    image: erp-api:ci
+    network_mode: host
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://ovf_app:${ERP_QA_DB_APP_PASSWORD:?}@127.0.0.1:44172/openviet_erp
+      OVF_ENV: production
+      OVF_BIND_ADDR: 127.0.0.1:44173
+      OVF_AUTO_MIGRATE: "1"
+      OVF_OIDC_ISSUER: ${ERP_QA_ISSUER:?}
+      OVF_OIDC_JWKS_URL: http://127.0.0.1:44177/jwks
+      OVF_OIDC_AUDIENCE: ${ERP_QA_AUDIENCE:?}
+      OVF_OIDC_CLIENT_ID: ${ERP_QA_CLIENT_ID:?}
+      OVF_OIDC_AUTHORIZE_URL: ${ERP_QA_AUTHORIZE_URL:?}
+      OVF_OIDC_TOKEN_URL: ${ERP_QA_TOKEN_URL:?}
+      ERP_GIS_ORIGIN: ${ERP_QA_GIS_ORIGIN:?}
+      ERP_GIS_PROJECTS: ${ERP_QA_GIS_PROJECTS:?}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:44173/api/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 45
+
+  web:
+    image: erp-web:ci
+    network_mode: host
+    volumes:
+      - ./gis-erp-oidc.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${ERP_QA_STAGE_DIR:?}/tls.crt:/qa/tls.crt:ro
+      - ${ERP_QA_STAGE_DIR:?}/tls.key:/qa/tls.key:ro
+      - ${ERP_QA_GIS_DIST:?}:/srv/gis:ro
