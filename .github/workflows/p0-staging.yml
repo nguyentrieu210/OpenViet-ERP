@@ -13,7 +13,6 @@ jobs:
       - name: Verify DEV HTTPS, access boundary, OIDC, services, Workbench and HMR
         env:
           QAUSER: ${{ secrets.OVP0_USER_20261212 }}
-          INIT: ${{ secrets.OVP0_INIT_20261212 }}
           STAGE: ${{ secrets.OVP0_GATE_20261212 }}
         run: |
           node --input-type=module <<'JS'
@@ -108,10 +107,7 @@ jobs:
             assert.equal(who.identity_provider,'rauthy');
             const csrf={'x-openvietgis-csrf':(await api('auth/csrf')).token};
             const initialized=(await api('bootstrap/status')).initialized;
-            if(!initialized){
-              const body=await api('bootstrap/initialize','POST',{organization_name:'OpenViet P0 staging',organization_slug:'openviet-p0-stage'},{...csrf,'X-Ovp0-Initial':process.env.INIT});
-              assert(body.organization_id);
-            }
+            assert(initialized);
             const orgs=await api('me/organizations');
             const org=orgs[0]?.organization_id??orgs[0]?.id??orgs[0]?.organization?.id;
             if(!org){console.log(Object.keys(orgs),Object.keys(orgs[0]??{}));throw Error('missing organization')}
@@ -121,6 +117,60 @@ jobs:
             assert(project.id);
             assert.equal((await api(path+'/'+project.id)).id,project.id);
             console.log('Authenticated staging project read succeeded');
-            // POST_LOGIN
+            const apps=[['fw',19585,'openviet-framework','/auth/callback']];
+            for (const [key,port,client,callbackPath] of apps) {
+              const app=await context.newPage();
+              const base='https://127.0.0.1:'+port;
+              const prefix=origin+'/__ovp0/'+key;
+              app.setDefaultTimeout(21000);
+              app.on('pageerror',e=>console.log(key,'client error',e.name));
+              app.on('response',r=>{if(r.status()>=400)console.log(key,'response',r.status(),new URL(r.url()).pathname.slice(0,70))});
+              // Read-only transport for loopback clients. Fetch every response from the isolated VPS.
+              await app.route(base+'/**',async route=>{
+                const req=route.request(),u=new URL(req.url());
+                if(req.method()!=='GET')return route.abort();
+                const bearer=await req.headerValue('authorization');
+                const target=prefix+u.pathname+(u.pathname.startsWith('/api/')?u.search:'');
+                const upstream=await context.request.get(target,{headers:{...headers,...(bearer?.startsWith('Bearer ')?{'X-Ovp0-Access':bearer}:{})},maxRedirects:0});
+                const safeHeaders={'Content-Type':upstream.headers()['content-type']||'application/octet-stream','Cache-Control':'no-store'};
+                await route.fulfill({status:upstream.status(),body:await upstream.body(),headers:safeHeaders});
+              });
+              const entry=base+(key==='fw'?'/login?next=%2Fapps':'/');
+              await app.goto(entry);
+              const events=Promise.all([
+                app.waitForRequest(r=>r.url().startsWith(issuer+'oidc/authorize?')),
+                app.waitForResponse(r=>r.request().method()==='POST' && r.url()===issuer+'oidc/token'),
+                app.waitForResponse(r=>r.url()===base+'/api/auth/me')
+              ]);
+              events.catch(()=>{});
+              try{
+                if(key==='fw'){
+                  await app.getByRole('button',{name:'Tiếp tục đăng nhập',exact:true}).click();
+                }else{
+                  await app.getByRole('banner').getByRole('button',{name:'Đăng nhập',exact:true}).click();
+                  await app.getByRole('dialog').getByRole('button',{name:'Đăng nhập bằng SSO (OIDC)',exact:true}).click();
+                }
+                const [request,token,principal]=await events;
+                const query=new URL(request.url()).searchParams;
+                assert(query.get('redirect_uri')===base+callbackPath && query.get('client_id')===client);
+                assert(query.get('code_challenge_method')==='S256');
+                assert(query.get('scope').split(' ').includes('ovf_tenant'));
+                console.log(key,'token',token.status(),'user',principal.status());
+                assert(token.ok() && principal.ok());
+                const {access_token:at}=await token.json();
+                assert(at && await principal.request().headerValue('authorization')==='Bearer '+at);
+                const claims=JSON.parse(Buffer.from(at.split('.')[1],'base64url').toString());
+                const user=await principal.json();
+                assert(claims.iss===issuer && [claims.aud].flat().includes(client));
+                assert(user.tenant_id && user.tenant_id===claims.custom.tenant_id);
+                assert.deepEqual(user.roles,['viewer']);
+                console.log(key,'SSO, isolated audience, tenant and viewer verified');
+                if(key==='fw')await app.getByRole('heading',{name:'Ứng dụng của bạn',exact:true}).waitFor();
+                // VERIFY_ACCOUNTING
+              }catch(e){
+                console.log(key,'SSO browser stage failed',e.name, new URL(app.url()).pathname,await app.locator('button:visible').allTextContents().catch(()=>[]));
+                throw Error('SSO acceptance did not complete');
+              }
+            }
           } finally { await browser.close() }
           JS
