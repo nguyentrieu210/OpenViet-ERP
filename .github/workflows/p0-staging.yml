@@ -1,0 +1,62 @@
+name: OpenViet isolated VPS acceptance
+on:
+  push:
+    branches: [qa/p0-vps-acceptance-20261212]
+permissions: {}
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install pinned browser driver
+        run: npm install --ignore-scripts --no-fund --no-audit playwright-core@1.56.1
+      - name: Verify DEV HTTPS, access boundary, OIDC, services, Workbench and HMR
+        env:
+          STAGE: ${{ secrets.OVP0_GATE_20261212 }}
+        run: |
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright-core';
+          import assert from 'node:assert/strict';
+          const origin='https://dev.openvietgis.cloud';
+          const password=process.env.STAGE;
+          assert(password);
+          const headers={Authorization:'Basic '+Buffer.from('ci-p0:'+password).toString('base64')};
+          const get=async(path,expected=200,h=headers)=>{
+            const r=await fetch(origin+path,{headers:h,redirect:'manual',signal:AbortSignal.timeout(45000)});
+            console.log(path,r.status);
+            assert.equal(r.status,expected);
+            return r;
+          };
+          await get('/',401,{});
+          const issuer=origin+'/auth/v1/';
+          const conf=await (await get('/auth/v1/.well-known/openid-configuration',200,{})).json();
+          assert.equal(conf.issuer,issuer);
+          assert.equal(conf.jwks_uri,issuer+'oidc/certs');
+          assert((await (await get('/auth/v1/oidc/certs',200,{})).json()).keys.some(k=>k.kty==='RSA'));
+          const fw=await (await get('/__ovp0/framework')).json();
+          assert.equal(fw.platform,'OpenVietFramework');
+          assert.equal(fw.storage_backend,'postgres');
+          assert.equal(fw.auth_mode,'oidc_jwks');
+          // STAGED_SERVICES
+          for (const path of ['/','/login','/workbench']) {
+            const doc=await get(path,200,{...headers,Accept:'text/html'});
+            assert.match(doc.headers.get('cache-control'),/no-store/);
+            assert.match(await doc.text(),/apps\/frontend\/src\/main\.tsx/);
+          }
+          const browser=await chromium.launch({channel:'chrome',headless:true});
+          try {
+            const context=await browser.newContext({httpCredentials:{username:'ci-p0',password,origin}});
+            const page=await context.newPage();
+            let connected=false;
+            const errors=[];
+            page.on('websocket',ws=>{if(ws.url().startsWith('wss://dev.openvietgis.cloud/__ovg_hmr'))ws.on('framereceived',e=>{if(String(e.payload).includes('"connected"'))connected=true})});
+            page.on('pageerror',e=>{errors.push(e.name);console.log(e.name,e.message.split('?')[0].slice(0,150))});
+            page.on('response',r=>{if(r.status()>=400 && r.status()!==401)console.log(r.status(),new URL(r.url()).pathname.slice(-100))});
+            await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:160000});
+            await page.waitForFunction(()=>document.querySelector('#root')?.innerText.trim().length>10,undefined,{timeout:60000});
+            await page.waitForTimeout(3500);
+            console.log('Rendered',await page.title(),'HMR',connected,'uncaught',errors.length);
+            assert(connected);
+            assert.deepEqual(errors,[]);
+          } finally { await browser.close() }
+          JS
