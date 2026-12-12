@@ -1,4 +1,6 @@
+mod business_apps;
 mod gis_reference;
+mod office_signing;
 mod survey_expenses;
 
 use axum::{
@@ -9,19 +11,19 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use business_apps::{build_erp_registry, resolve_apps, Apps, BusinessApp};
 use chrono::NaiveDate;
 use ovf_accounting::{
     account_ledger_to_csv, trial_balance_to_csv, AccountingAuthorizer, AccountingError,
     AccountingService, CreateAccountInput, CreateJournalInput, MemoryAccountingStore,
     PgAccountingStore,
 };
-use ovf_core::{AppManifest, AppRegistry};
+use ovf_core::AppRegistry;
 use ovf_engine::{
     CedarAuthorizer, DocumentService, EngineError, MemoryDocumentStore, PgDocumentStore, Principal,
 };
 use ovf_server::{
-    bind_addr_from_env, build_plugin_runtime, build_registry_with_manifests,
-    build_router_with_rate_limit,
+    bind_addr_from_env, build_plugin_runtime, build_router_with_rate_limit,
     cors::{cors_middleware, CorsConfig},
     init_blob_store, init_verifier, maybe_spawn_outbox_worker,
     rate_limit::{rate_limit_middleware, RateLimiter},
@@ -305,21 +307,6 @@ async fn report_account_ledger(
     }
 }
 
-fn build_erp_registry() -> Result<AppRegistry, Box<dyn std::error::Error>> {
-    let erp_core: AppManifest =
-        serde_json::from_str(include_str!("../../../modules/erp-core/app.json"))?;
-    let hrm: AppManifest = serde_json::from_str(include_str!("../../../modules/hrm/app.json"))?;
-    if env::var("OVF_MODULES_DIR").is_ok() {
-        build_registry_with_manifests(vec![erp_core, hrm])
-    } else {
-        let mut registry = AppRegistry::default();
-        registry
-            .register_all(vec![hrm, erp_core])
-            .map_err(std::io::Error::other)?;
-        Ok(registry)
-    }
-}
-
 fn build_accounting_router(state: AccountingState) -> Router {
     Router::new()
         .route(
@@ -348,17 +335,36 @@ fn build_accounting_router(state: AccountingState) -> Router {
 }
 
 fn build_erp_router(
+    apps: Apps,
     fw_state: AppState,
     acc_state: AccountingState,
     gis: Option<Arc<gis_reference::Runtime>>,
     survey: Option<Arc<survey_expenses::Runtime>>,
+    signing: Option<Arc<office_signing::Runtime>>,
     limiter: RateLimiter,
 ) -> Router {
+    let registry = fw_state.registry.clone();
     // Disable the inner Framework quota. Apply one shared quota to the complete API.
-    build_router_with_rate_limit(fw_state, 0)
-        .merge(build_accounting_router(acc_state))
-        .merge(gis_reference::router(gis))
-        .merge(survey_expenses::router(survey))
+    let mut router = build_router_with_rate_limit(fw_state, 0)
+        .route_layer(middleware::from_fn_with_state(
+            registry,
+            business_apps::office_lifecycle,
+        ));
+    if apps.contains(&BusinessApp::DigitalOffice) {
+        let routes = office_signing::router(signing, router.clone());
+        router = router.merge(routes);
+    }
+    if apps.contains(&BusinessApp::Accounting) {
+        router = router.merge(build_accounting_router(acc_state));
+    }
+    if apps.contains(&BusinessApp::GisExpenses) {
+        router = router.merge(gis_reference::router(gis));
+        if apps.contains(&BusinessApp::Accounting) {
+            router = router.merge(survey_expenses::router(survey));
+        }
+    }
+    router
+        .route("/api/erp/apps", get(move || async move { Json(apps) }))
         .layer(middleware::from_fn_with_state(
             limiter,
             rate_limit_middleware,
@@ -371,6 +377,7 @@ fn build_erp_router(
 
 #[derive(Default)]
 struct ErpRuntimes {
+    signing: Option<Arc<office_signing::Runtime>>,
     documents: Option<DocumentRuntime>,
     accounting: Option<AccountingRuntime>,
     gis: Option<Arc<gis_reference::Runtime>>,
@@ -379,8 +386,14 @@ struct ErpRuntimes {
 
 async fn init_runtimes(
     registry: Arc<AppRegistry>,
+    apps: &Apps,
 ) -> Result<ErpRuntimes, Box<dyn std::error::Error>> {
     let survey_key = survey_expenses::secret_from_env()?;
+    let accounting = apps.contains(&BusinessApp::Accounting);
+    let gis_enabled = apps.contains(&BusinessApp::GisExpenses);
+    if survey_key.is_some() && !(gis_enabled && accounting) {
+        return Err("survey settlement requires gis-expenses and accounting in ERP_APPS".into());
+    }
     let Some((verifier, auth_mode)) = init_verifier()? else {
         if survey_key.is_some() {
             return Err("survey settlement requires authenticated ERP runtime".into());
@@ -402,12 +415,19 @@ async fn init_runtimes(
         validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_staging_auth)
             .map_err(std::io::Error::other)?;
         let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
-        let acc_store = Arc::new(PgAccountingStore::connect(&db_url).await?);
         let migrate = env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1");
         if migrate {
             doc_store.migrate().await?;
-            acc_store.migrate().await?;
         }
+        let acc_store = if accounting {
+            let store = Arc::new(PgAccountingStore::connect(&db_url).await?);
+            if migrate {
+                store.migrate().await?;
+            }
+            Some(store)
+        } else {
+            None
+        };
         let documents = DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz.clone(), doc_store.clone())
@@ -417,8 +437,24 @@ async fn init_runtimes(
             backend: "postgres",
             auth_mode,
         };
-        let gis =
-            gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?;
+        let signing = if apps.contains(&BusinessApp::DigitalOffice) {
+            office_signing::Runtime::postgres(documents.clone(), doc_store.pool().clone(), migrate).await?
+        } else {
+            None
+        };
+        let gis = if gis_enabled {
+            gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?
+        } else {
+            None
+        };
+        let Some(acc_store) = acc_store else {
+            return Ok(ErpRuntimes {
+                documents: Some(documents),
+                signing,
+                gis,
+                ..Default::default()
+            });
+        };
         let survey = survey_key
             .map(|key| survey_expenses::Runtime::configured(
                 key, gis.as_deref(), documents.clone(), acc_store.clone(), acc_authz.clone(),
@@ -426,6 +462,7 @@ async fn init_runtimes(
             .transpose()?;
         return Ok(ErpRuntimes {
             documents: Some(documents.clone()),
+            signing,
             accounting: Some(AccountingRuntime {
                 service: Arc::new(AccountingService::new(acc_authz, acc_store)),
                 documents,
@@ -455,7 +492,8 @@ async fn init_runtimes(
         };
         return Ok(ErpRuntimes {
             documents: Some(documents.clone()),
-            accounting: Some(AccountingRuntime {
+            signing: Some(office_signing::Runtime::memory(documents.clone())?),
+            accounting: accounting.then(|| AccountingRuntime {
                 service: Arc::new(AccountingService::new(
                     acc_authz,
                     Arc::new(MemoryAccountingStore::new()),
@@ -472,9 +510,13 @@ async fn init_runtimes(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let registry = Arc::new(build_erp_registry()?);
+    let setting = env::var_os("ERP_APPS")
+        .map(|value| value.into_string().map_err(|_| "ERP_APPS must be UTF-8"))
+        .transpose()?;
+    let apps = resolve_apps(setting.as_deref())?;
+    let registry = Arc::new(build_erp_registry(&apps)?);
     let plugins = Arc::new(build_plugin_runtime()?);
-    let ErpRuntimes { documents, accounting, gis, survey } = init_runtimes(registry.clone()).await?;
+    let ErpRuntimes { documents, accounting, gis, survey, signing } = init_runtimes(registry.clone(), &apps).await?;
     let backend = documents.as_ref().map_or("disabled", |d| d.backend);
     let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
 
@@ -484,6 +526,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|d| maybe_spawn_outbox_worker(d.service.clone(), shutdown_rx));
 
     let app = build_erp_router(
+        apps,
         AppState {
             platform: "OpenVietERP",
             registry,
@@ -495,6 +538,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         gis,
         survey,
+        signing,
         RateLimiter::from_env(),
     );
 
@@ -530,7 +574,11 @@ mod tests {
     const TEST_SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
 
     fn authenticated_erp_app(limiter: RateLimiter) -> (Router, Hs256JwtVerifier) {
-        let registry = Arc::new(build_erp_registry().unwrap());
+        with_apps(limiter, resolve_apps(None).unwrap())
+    }
+
+    fn with_apps(limiter: RateLimiter, apps: Apps) -> (Router, Hs256JwtVerifier) {
+        let registry = Arc::new(build_erp_registry(&apps).unwrap());
         let plugins = Arc::new(build_plugin_runtime().unwrap());
         let verifier =
             Hs256JwtVerifier::new(TEST_SECRET, DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
@@ -545,7 +593,9 @@ mod tests {
             auth_mode: "hs256_dev",
         };
 
+        let signing = office_signing::Runtime::memory(documents.clone()).unwrap();
         let router = build_erp_router(
+            apps,
             AppState {
                 platform: "OpenVietERP",
                 registry,
@@ -563,6 +613,7 @@ mod tests {
             },
             None,
             None,
+            Some(signing),
             limiter,
         );
         (router, verifier)
@@ -576,6 +627,20 @@ mod tests {
     async fn text_body(response: Response) -> String {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    mod digital_office;
+
+    #[tokio::test]
+    async fn office_only_does_not_mount_the_financial_apis() {
+        let apps = resolve_apps(Some("digital-office")).unwrap();
+        let (app, _) = with_apps(RateLimiter::new(100), apps);
+        for path in ["/api/accounting/accounts", "/api/erp/survey-expenses"] {
+            let res = app.clone().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        }
+        let res = app.oneshot(Request::get("/api/erp/apps").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(json_body(res).await, json!(["people", "digital-office"]));
     }
 
     #[tokio::test]
@@ -634,7 +699,7 @@ mod tests {
             )
             .unwrap();
 
-        // 1. Health & ERP apps (erp_core + hrm)
+        // 1. The same embedded apps are present in both memory and PostgreSQL runtimes.
         let res = app
             .clone()
             .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
@@ -643,8 +708,8 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let health = json_body(res).await;
         assert_eq!(health["platform"], "OpenVietERP");
-        assert_eq!(health["apps"], 2);
-        assert_eq!(health["doctypes"], 6);
+        assert_eq!(health["apps"], 3);
+        assert_eq!(health["doctypes"], 10);
 
         let res = app
             .clone()

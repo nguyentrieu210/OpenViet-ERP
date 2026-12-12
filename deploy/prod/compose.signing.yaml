@@ -1,0 +1,10 @@
+services:
+  api:
+    environment:
+      ERP_OFFICE_SIGNING_KEY_FILE: /run/secrets/office_signing_key
+    secrets:
+      - office_signing_key
+
+secrets:
+  office_signing_key:
+    file: ${ERP_OFFICE_SIGNING_KEY_PATH:?Set ERP_OFFICE_SIGNING_KEY_PATH to the absolute path of the existing binary key}

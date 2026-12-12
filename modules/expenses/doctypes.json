@@ -1,0 +1,187 @@
+[
+  {
+    "name": "ExpenseClaimItem",
+    "label": "Chi tiết khoản chi",
+    "version": 1,
+    "description": "Bảng con lưu từng dòng chi phí thuộc Đề nghị thanh toán.",
+    "is_child": true,
+    "fields": [
+      {
+        "name": "expense_type",
+        "label": "Khoản mục",
+        "field_type": "select",
+        "required": true,
+        "options": ["travel", "lodging", "meals", "equipment", "software", "other"],
+        "default": "travel"
+      },
+      {
+        "name": "description",
+        "label": "Mô tả dòng chi",
+        "field_type": "text",
+        "required": true
+      },
+      {
+        "name": "qty",
+        "label": "SL",
+        "field_type": "integer",
+        "required": true,
+        "default": 1
+      },
+      {
+        "name": "amount_vnd",
+        "label": "Thành tiền (VND)",
+        "field_type": "decimal",
+        "required": true,
+        "scale": 0
+      }
+    ]
+  },
+  {
+    "name": "ExpenseClaim",
+    "label": "Đề nghị thanh toán",
+    "version": 1,
+    "description": "Chứng từ đề nghị thanh toán chi phí (submittable, đánh số tự động theo năm, kèm bảng con và định tuyến GoRules ZEN).",
+    "is_submittable": true,
+    "naming_series": "EXP-.YYYY.-.####",
+    "title_field": "justification",
+    "workflow": {
+      "version": 1,
+      "routing_rule": "expense-approval-v1",
+      "states": [
+        {
+          "name": "draft",
+          "label": "Bản nháp",
+          "doc_status": "draft",
+          "is_initial": true
+        },
+        {
+          "name": "pending_approval",
+          "label": "Chờ phê duyệt",
+          "doc_status": "draft"
+        },
+        {
+          "name": "approved",
+          "label": "Đã phê duyệt",
+          "doc_status": "submitted"
+        },
+        {
+          "name": "rejected",
+          "label": "Đã từ chối",
+          "doc_status": "draft"
+        },
+        {
+          "name": "cancelled",
+          "label": "Đã hủy",
+          "doc_status": "cancelled",
+          "is_terminal": true
+        }
+      ],
+      "transitions": [
+        {
+          "action": "request_approval",
+          "label": "Gửi duyệt",
+          "from_state": "draft",
+          "to_state": "pending_approval",
+          "allowed_roles": ["editor", "admin"]
+        },
+        {
+          "action": "approve",
+          "label": "Phê duyệt",
+          "from_state": "pending_approval",
+          "to_state": "approved",
+          "allowed_roles": ["approver", "admin"],
+          "forbid_creator": true,
+          "enforce_required_role": true
+        },
+        {
+          "action": "reject",
+          "label": "Từ chối",
+          "from_state": "pending_approval",
+          "to_state": "rejected",
+          "allowed_roles": ["approver", "admin"],
+          "forbid_creator": true,
+          "enforce_required_role": true,
+          "require_comment": true
+        },
+        {
+          "action": "reopen",
+          "label": "Mở lại bản nháp",
+          "from_state": "rejected",
+          "to_state": "draft",
+          "allowed_roles": ["editor", "admin"]
+        },
+        {
+          "action": "cancel",
+          "label": "Hủy chứng từ",
+          "from_state": "approved",
+          "to_state": "cancelled",
+          "allowed_roles": ["approver", "admin"],
+          "require_comment": true
+        }
+      ]
+    },
+    "fields": [
+      {
+        "name": "requester",
+        "label": "Người đề nghị",
+        "field_type": "link",
+        "required": true,
+        "target_doctype": "Employee",
+        "in_list_view": true,
+        "section": "Chứng từ"
+      },
+      {
+        "name": "claim_date",
+        "label": "Ngày chứng từ",
+        "field_type": "date",
+        "required": true,
+        "in_list_view": true,
+        "section": "Chứng từ"
+      },
+      {
+        "name": "category",
+        "label": "Danh mục chi phí",
+        "field_type": "select",
+        "required": true,
+        "options": ["travel", "equipment", "software", "other"],
+        "default": "travel",
+        "in_list_view": true,
+        "section": "Số liệu"
+      },
+      {
+        "name": "amount_vnd",
+        "label": "Tổng tiền (VND)",
+        "field_type": "decimal",
+        "required": true,
+        "scale": 0,
+        "in_list_view": true,
+        "section": "Số liệu",
+        "description": "Nhập số nguyên VND dạng chuỗi thập phân chính xác."
+      },
+      {
+        "name": "currency",
+        "label": "Tiền tệ",
+        "field_type": "text",
+        "required": true,
+        "default": "VND",
+        "read_only": true,
+        "section": "Số liệu"
+      },
+      {
+        "name": "items",
+        "label": "Chi tiết khoản chi",
+        "field_type": "table",
+        "required": true,
+        "child_doctype": "ExpenseClaimItem",
+        "section": "Bảng chi tiết"
+      },
+      {
+        "name": "justification",
+        "label": "Diễn giải",
+        "field_type": "textarea",
+        "required": true,
+        "section": "Diễn giải"
+      }
+    ]
+  }
+]
