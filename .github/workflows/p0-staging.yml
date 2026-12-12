@@ -75,6 +75,7 @@ jobs:
             console.log('Rendered',await page.title(),'HMR',connected,'uncaught',errors.length);
             assert(connected);
             assert.deepEqual(errors,[]);
+            // Trusted CDN addresses only on the isolated ingress
             const authPage=await context.newPage();
             authPage.on('response',r=>{if(r.status()>=400 && r.status()!==401)console.log('SSO status',r.status(),new URL(r.url()).pathname.slice(0,70))});
             const callback=authPage.waitForResponse(r=>r.url().startsWith(origin+'/api/v1/auth/callback/rauthy'),{timeout:80000});
