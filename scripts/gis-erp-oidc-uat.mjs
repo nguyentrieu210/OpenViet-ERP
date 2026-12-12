@@ -261,7 +261,15 @@ try {
   await attach(erpPage, confirmation, false);
   assert.equal((await readLink()).linked, null);
   assert.deepEqual(browserWrites, []);
-  await attach(erpPage, confirmation, true);
+  // The confirmation dialog closes before the ERP write and panel update finish.
+  const [savedReference] = await Promise.all([
+    erpPage.waitForResponse(response =>
+      response.url() === erpOrigin + referencePath && response.request().method() === 'PUT',
+    { timeout: 25_000 }),
+    attach(erpPage, confirmation, true),
+  ]);
+  assert.equal(savedReference.status(), 200, 'ERP accepted the confirmed GIS reference');
+  assert.deepEqual(await savedReference.json(), { project: stage.mapped, open_url: workspaceUrl });
   const openGis = erpPage.getByRole('link', { name: `Mở dự án ${projectLabel} trong OpenVietGIS` });
   await expect(openGis).toHaveAttribute('href', workspaceUrl);
   assert.deepEqual((await readLink()).linked, { project: stage.mapped, open_url: workspaceUrl });
