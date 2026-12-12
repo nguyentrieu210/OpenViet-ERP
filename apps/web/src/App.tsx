@@ -2,6 +2,7 @@ import React from 'react';
 import { IconBook, IconCalendar, IconCompass, IconFile, IconUserGroup } from '@arco-design/web-react/icon';
 import { WorkbenchApp, type BusinessWorkspace } from '@openviet-framework/workbench';
 import { AccountingPanel, AccountingProvider, AccountingToolbar } from './components/AccountingPanel';
+import { SurveyCostsPanel } from './components/SurveyCostsPanel';
 import { GisExpensePanel } from './components/GisExpensePanel';
 
 export const ERP_WORKSPACES: BusinessWorkspace[] = [
@@ -35,6 +36,11 @@ export const ERP_WORKSPACES: BusinessWorkspace[] = [
   {
     id: 'gis-expenses', icon: IconCompass, title: 'Chi khảo sát GIS', keywords: ['khảo sát', 'liên kết dự án'],
     panels: [{ id: 'gis-expenses', title: 'Liên kết dự án', component: GisExpensePanel }],
+  },
+  {
+    id: 'survey-costs', icon: IconCompass, title: 'Bản đồ chi phí',
+    keywords: ['chi phí', 'phê duyệt', 'khảo sát', 'gis', 'bản đồ'],
+    panels: [{ id: 'survey-costs', title: 'Chi phí khảo sát theo dự án', component: SurveyCostsPanel }],
   },
 ];
 
