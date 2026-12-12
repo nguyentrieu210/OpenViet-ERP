@@ -1,0 +1,44 @@
+name: Isolated Rauthy bootstrap
+on:
+  push:
+    branches: [qa/erp-provider-20261212]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Use identical provider setup before starting any ERP services
+        run: |
+          set -euo pipefail
+          sed '/^  const env = {/,$d' scripts/support/erp-gis-oidc-stage.mjs >scripts/support/probe.mjs
+          cat >>scripts/support/probe.mjs <<'JS'
+            const service=await startRauthyProvider({ directory, gisOrigin, erpOrigin, gisClientSecret, identities });
+            try{
+              const name='erp-gis-rauthy-'+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT;
+              for(let i=0;i<50;i++){
+                const state=execFileSync('docker',['inspect','--format','{{.State.Status}}',name]).toString().trim();
+                if(state!=='running'){
+                  const {spawnSync}=await import('node:child_process');
+                  const r=spawnSync('docker',['logs','--tail','45',name],{encoding:'utf8'});
+                  for(const line of (r.stdout+r.stderr).split('\n')){
+                    if(!/panicked|invalid|must |not found|not exist|expected|denied|configuration|bootstrap::|missing|fail|error|cannot|smtp|permission/i.test(line))continue;
+                    if(/admin@|@openviet|bearer|enc_keys|password|bootstrap_admin/i.test(line))continue;
+                    console.log(line.replace(/[a-zA-Z0-9+_-]{20,}/g,'[redacted]').slice(0,220));
+                  }
+                  throw Error('Provider exited');
+                }
+                const doc=await getTrustedJson(oidc.discoveryUrl,ca).catch(()=>null);
+                if(doc){assert.equal(doc.issuer,oidc.issuer);assert.equal(doc.jwks_uri,oidc.jwksUrl);const jwks=await getTrustedJson(doc.jwks_uri,ca);assert(jwks.keys.length>0); console.log('PASS Rauthy discovery and verified JWKS');return}
+                await delay(1000);
+              }
+              throw Error('Discovery timeout');
+            }finally{service.stop()}
+          }
+          await startErpOidcStage(process.env.RUNNER_TEMP,'','rauthy');
+          JS
+          node scripts/support/probe.mjs
