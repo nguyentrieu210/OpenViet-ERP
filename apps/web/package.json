@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@arco-design/web-react": "2.66.19",
-    "@openviet-framework/workbench": "github:nguyentrieu210/OpenViet-Framework#1149dab3e49dd91ef1fe370d9cbffa0df39486ae&path:packages/workbench",
+    "@openviet-framework/workbench": "github:nguyentrieu210/OpenViet-Framework#4dec536b0e4dbfd4cea349a816173cb3ffdb5979&path:packages/workbench",
     "dockview": "8.11.0",
     "dockview-react": "8.11.0",
     "react": "^19.3.1",
