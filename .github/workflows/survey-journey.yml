@@ -3,6 +3,12 @@ on:
   push:
     branches: [qa/p1-journey-20261212]
   workflow_dispatch:
+    inputs:
+      main_dependencies:
+        description: Resolve both public dependencies from main once, then pin their exact commits
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -22,9 +28,20 @@ jobs:
       OVG085_TEST_ISOLATED: '1'
       OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
       OVG_HN_TEST_ADMIN_URL: postgres://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
-      GIS_REV: '5a0b78d0e55af74ed8050ff506d7188354b0b00d'
-      FRAMEWORK_REV: '932fc828493fa986e21956e698eff243759584a9'
+      GIS_REV: '0c49d37605ae85cf94e8fbc891e78a1c77313043'
+      FRAMEWORK_REV: '9f4301042c39755fca03b49883feab0aaa376e3b'
     steps:
+      - name: Resolve current main commits for an explicit post-merge rehearsal
+        if: github.event_name == 'workflow_dispatch' && inputs.main_dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pair in GIS_REV:OpenVietGis FRAMEWORK_REV:OpenViet-Framework; do
+            rev="$(gh api "repos/nguyentrieu210/${pair#*:}/commits/main" --jq .sha)"
+            [[ "$rev" =~ ^[a-f0-9]{40}$ ]]
+            printf '%s=%s\n' "${pair%:*}" "$rev" >> "$GITHUB_ENV"
+          done
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

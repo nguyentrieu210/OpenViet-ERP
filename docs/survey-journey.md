@@ -27,6 +27,12 @@ Chỉ bật luồng chốt khảo sát trong QA theo cờ ứng dụng, cấu h�
 - Cấu hình Framework với nguồn gis-ci, OVF_ECOSYSTEM_SOURCES, OVF_ECOSYSTEM_FORWARDING, OVF_OUTBOX_WORKER=1. Dùng hai khóa riêng cho hai chiều gửi. Chuyển tiếp ERP chỉ nhận survey_completed. HTTPS bắt buộc cho đích bên ngoài. Trên runner, đường nội bộ tới ERP chỉ lắng nghe trên 127.0.0.1.
 - Cấu hình tác vụ chuyển tiếp của GIS bằng tài khoản PostgreSQL được phép đọc các cột sự kiện của đúng tổ chức. Timer trên staging P0 chỉ chuyển giao việc mỗi 30 giây. Trong workflow tạm, tiến trình gửi lặp ngắn và được cho phép chuyển cả sự kiện chốt. Khi kết thúc, xóa riêng các container, volume và dữ liệu thử của lượt đó.
 
+## Chạy lại trên GitHub
+
+Vào **Actions** của kho ERP, chọn workflow `survey-journey.yml` và **Run workflow** trên nhánh đã duyệt. Mặc định workflow dùng các SHA được ghim để tái lập lần thử của PR. Sau khi tích hợp, chọn nhánh `main` và bật `main_dependencies` để lấy một lần SHA của hai nhánh `main` công khai. Ba SHA thực tế nằm trong phần tóm tắt. So sánh với phiên bản dự kiến trước khi xác nhận. Mỗi lần thử tạo khóa, ID và hồ sơ mới.
+
+Để chấp nhận, kiểm tra đủ mười dòng PASS theo thứ tự trong cùng job và chuỗi định danh dự án, giao việc, khảo sát, hai sự kiện, phiếu và nhật ký ở cuối. Kiểm tra thêm CI và Docker cùng commit ERP, gồm đăng nhập Keycloak và Rauthy với GIS. Job bị chặn trước khi có runner hoặc thiếu bằng chứng thì chưa đạt.
+
 ## Xử lý lỗi và quay lui
 
 | Hiện tượng | Việc cần kiểm tra |
