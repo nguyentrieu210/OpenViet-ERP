@@ -46,6 +46,10 @@ try {
   await page.goto(fw+'/admin');
   await page.locator('#workbench-nav').getByRole('button',{name:/Quản trị nền tảng/}).click();
   await page.getByRole('tab',{name:/Ứng dụng & Nâng cấp/}).click();
+  if(process.env.FRESH_SITE==='1'){
+    await Promise.all(['erp','gis'].map(id=>button(id,/^Cài ứng dụng$/).waitFor()));
+    pass('clean site exposes both installation actions');
+  }
   const enable=async id=>{
     const install=button(id,/Cài ứng dụng|Bật ứng dụng/);
     await install.or(button(id,/Tắt ứng dụng/)).first().waitFor();
@@ -77,6 +81,7 @@ try {
   const owner=button('gis',/Khởi tạo GIS/);
   await owner.or(ready('gis')).first().waitFor({timeout:220000});
   const fresh=await owner.isVisible();
+  if(process.env.FRESH_SITE==='1')assert(fresh,'new GIS installation must require owner confirmation');
   if(fresh){
     step('GIS OIDC owner confirmation');
     await owner.click();
