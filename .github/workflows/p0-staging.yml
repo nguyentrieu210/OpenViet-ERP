@@ -128,10 +128,10 @@ jobs:
             console.log('Module activation',activate.status());
             assert([201,409].includes(activate.status()));
             const areas=await api(mod+'/areas');
-            const area=areas.find(a=>a.name==='P0 1212')??await api(mod+'/areas','POST',{name:'P0 1212',kind:'custom'},csrf);
+            const area=areas.items.find(a=>a.name==='P0 1212')??await api(mod+'/areas','POST',{name:'P0 1212',kind:'custom'},csrf);
             assert(area.id && who.id);
             const assignments=await api(mod+'/assignments');
-            const assignment=assignments.find(a=>a.scope_id===area.id)??await api(mod+'/assignments','POST',{scope_kind:'area',scope_id:area.id,assignee_actor_id:who.id,starts_on:'2026-12-12',target_count:1},csrf);
+            const assignment=assignments.items.find(a=>a.scope_id===area.id)??await api(mod+'/assignments','POST',{scope_kind:'area',scope_id:area.id,assignee_actor_id:who.id,starts_on:'2026-12-12',target_count:1},csrf);
             assert(assignment.id);
             console.log('Scoped assignment ready');
             const apps=[['fw',19585,'openviet-framework','/auth/callback']];
