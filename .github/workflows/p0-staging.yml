@@ -18,6 +18,8 @@ jobs:
           node --input-type=module <<'JS'
           import { chromium } from 'playwright-core';
           import assert from 'node:assert/strict';
+          process.on('unhandledRejection',()=>{console.error('Asynchronous stage request failed'); process.exit(1)});
+          process.on('uncaughtException',e=>{console.error('Stage terminated',e.name); process.exit(1)});
           const origin='https://dev.openvietgis.cloud';
           const password=process.env.STAGE;
           assert(password);
@@ -103,6 +105,7 @@ jobs:
               assert(r.ok());
               return r.json();
             };
+            for(const cookie of await context.cookies())if(cookie.value) console.log('::add-mask::'+cookie.value);
             const who=await api('me');
             assert.equal(who.identity_provider,'rauthy');
             const csrf={'x-openvietgis-csrf':(await api('auth/csrf')).token};
@@ -131,9 +134,9 @@ jobs:
                 if(req.method()!=='GET')return route.abort();
                 const bearer=await req.headerValue('authorization');
                 const target=prefix+u.pathname+(u.pathname.startsWith('/api/')?u.search:'');
-                const upstream=await context.request.get(target,{headers:{...headers,...(bearer?.startsWith('Bearer ')?{'X-Ovp0-Access':bearer}:{})},maxRedirects:0});
-                const safeHeaders={'Content-Type':upstream.headers()['content-type']||'application/octet-stream','Cache-Control':'no-store'};
-                await route.fulfill({status:upstream.status(),body:await upstream.body(),headers:safeHeaders});
+                const upstream=await fetch(target,{headers:{...headers,...(bearer?.startsWith('Bearer ')?{'X-Ovp0-Access':bearer}:{})},redirect:'manual'});
+                const safeHeaders={'Content-Type':upstream.headers.get('content-type')||'application/octet-stream','Cache-Control':'no-store'};
+                await route.fulfill({status:upstream.status,body:Buffer.from(await upstream.arrayBuffer()),headers:safeHeaders});
               });
               const entry=base+(key==='fw'?'/login?next=%2Fapps':'/');
               await app.goto(entry);
@@ -167,6 +170,8 @@ jobs:
                 console.log(key,'SSO, isolated audience, tenant and viewer verified');
                 if(key==='fw')await app.getByRole('heading',{name:'Ứng dụng của bạn',exact:true}).waitFor();
                 // VERIFY_ACCOUNTING
+                await app.unrouteAll({behavior:'wait'});
+                await app.close();
               }catch(e){
                 console.log(key,'SSO browser stage failed',e.name, new URL(app.url()).pathname,await app.locator('button:visible').allTextContents().catch(()=>[]));
                 throw Error('SSO acceptance did not complete');
