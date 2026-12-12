@@ -77,22 +77,27 @@ jobs:
             assert.deepEqual(errors,[]);
             // Trusted CDN addresses only on the isolated ingress
             const authPage=await context.newPage();
+            authPage.on('pageerror',e=>console.log('Rauthy page',e.name,e.message.split('?')[0].slice(0,85)));
+            authPage.on('response',r=>{if(r.request().method()==='POST')console.log('SSO POST',r.status(),new URL(r.url()).pathname.slice(0,50))});
             authPage.on('response',r=>{if(r.status()>=400 && r.status()!==401)console.log('SSO status',r.status(),new URL(r.url()).pathname.slice(0,70))});
-            const callback=authPage.waitForResponse(r=>r.url().startsWith(origin+'/api/v1/auth/callback/rauthy'),{timeout:80000});
+            const callback=authPage.waitForResponse(r=>r.url().startsWith(origin+'/api/v1/auth/callback/rauthy'),{timeout:49000});
             callback.catch(()=>{});
             try {
               await authPage.goto(origin+'/api/v1/auth/login/rauthy?return_to=/');
               const email=authPage.locator('input[type=email],input[name=email]').first();
-              await email.fill('qa-p0@openviet.invalid');
+              await authPage.waitForLoadState('networkidle',{timeout:12000}).catch(()=>{});
+              await email.fill('qa-p0@openviet.invalid',{timeout:15000});
+              console.log('Found login form');
               const pwd=authPage.locator('input[type=password]').first();
               if(!await pwd.isVisible())await email.press('Enter');
               assert.equal(new URL(authPage.url()).origin,origin);
-              await pwd.fill(process.env.QAUSER);
+              await pwd.fill(process.env.QAUSER,{timeout:15000});
+              console.log('Found login password field');
               await pwd.press('Enter');
               const status=(await callback).status();
               console.log('SSO callback',status);
               assert([302,303,307].includes(status));
-            }catch(e){console.log('SSO failed at',new URL(authPage.url()).pathname,'error',e.name); throw Error('Rauthy browser flow failed')}
+            }catch(e){console.log('visible buttons',await authPage.locator('button:visible').allTextContents().catch(()=>[]));console.log('SSO failed at',new URL(authPage.url()).pathname,'error',e.name); throw Error('Rauthy browser flow failed')}
             const api=async (path,method='GET',data,extra={})=>{
               const r=await context.request.fetch(origin+'/api/v1/'+path,{method,data,headers:{...headers,...extra},maxRedirects:0});
               console.log(method,path.replace(/[0-9a-f-]{36}/g,'fixture'),r.status());
