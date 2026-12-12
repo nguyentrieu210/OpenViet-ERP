@@ -1,3 +1,5 @@
+mod overview;
+
 use crate::{authenticate_extension, gis_reference, map_accounting_error};
 use axum::{
     body::Bytes,
@@ -53,6 +55,7 @@ struct ProjectView {
 #[derive(Serialize)]
 struct ProjectList<'a> {
     projects: Vec<&'a ProjectView>,
+    overview: Option<overview::Overview>,
 }
 
 pub(super) struct Runtime {
@@ -273,7 +276,11 @@ async fn projects(
         (*tenant == actor.tenant_id()).then_some(project)
     }).collect();
     projects.sort_by(|a, b| (&a.label, a.project_id).cmp(&(&b.label, b.project_id)));
-    Ok(Json(json!(ProjectList { projects })))
+    // Only authorized points may affect the map extent, axes or markers.
+    let overview = overview::project(projects.iter().filter_map(|p| {
+        Some((p.project_id, p.longitude?, p.latitude?))
+    }));
+    Ok(Json(json!(ProjectList { projects, overview })))
 }
 
 async fn list(

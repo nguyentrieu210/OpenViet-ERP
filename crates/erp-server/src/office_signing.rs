@@ -1,5 +1,6 @@
 //! Internal organization seal. Only the API renders the PDF and selects the
 //! authenticated actor. Clients never supply PDF bytes or a signing identity.
+mod ink;
 use crate::authenticate_extension;
 use axum::{
     body::{to_bytes, Body},
@@ -279,7 +280,7 @@ fn decode_ink(encoded: &str) -> Result<Vec<u8>> {
         )
     };
     let ink = STANDARD.decode(encoded).map_err(|_| invalid())?;
-    if ink.len() != 540 * 180 || !(90..=48600).contains(&ink.iter().filter(|&&v| v >= 64).count()) {
+    if !ink::valid(&ink) {
         return Err(invalid());
     }
     Ok(ink)
@@ -295,7 +296,7 @@ fn stamp_handwriting(bytes: &[u8], ink: Vec<u8>, placement: Placement) -> Result
     // A soft mask keeps text visible under the spaces between strokes.
     let mut mask = Stream::new(
         dictionary! {
-            "Type" => "XObject", "Subtype" => "Image", "Width" => 540, "Height" => 180,
+            "Type" => "XObject", "Subtype" => "Image", "Width" => ink::WIDTH as i64, "Height" => ink::HEIGHT as i64,
             "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
         },
         ink,
@@ -304,10 +305,10 @@ fn stamp_handwriting(bytes: &[u8], ink: Vec<u8>, placement: Placement) -> Result
     let mask_id = pdf.add_object(mask);
     let mut image = Stream::new(
         dictionary! {
-            "Type" => "XObject", "Subtype" => "Image", "Width" => 540, "Height" => 180,
+            "Type" => "XObject", "Subtype" => "Image", "Width" => ink::WIDTH as i64, "Height" => ink::HEIGHT as i64,
             "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "SMask" => mask_id,
         },
-        [23u8, 65, 155].repeat(540 * 180),
+        ink::COLOR.repeat(ink::PIXELS),
     );
     image.compress().map_err(|_| fault())?;
     let image_id = pdf.add_object(image);

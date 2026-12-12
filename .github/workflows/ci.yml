@@ -130,6 +130,8 @@ jobs:
         run: corepack pnpm typecheck
       - name: Production build
         run: corepack pnpm build
+      - name: Check the pinned WebAssembly source against the ERP Rust mask
+        run: node scripts/build-ink.mjs --check
       - name: Validate ERP production Compose stacks
         env:
           POSTGRES_ADMIN_PASSWORD: ci_admin_password
