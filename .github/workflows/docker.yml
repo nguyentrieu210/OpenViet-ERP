@@ -153,6 +153,33 @@ jobs:
           ERP_GIS_BROWSER_SOURCE: ${{ github.workspace }}/.qa-gis-source
         run: node scripts/gis-erp-oidc-uat.mjs rauthy
 
+      - name: Check out the exact pre-upgrade ERP runtime
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        uses: actions/checkout@v4
+        with:
+          ref: 42464834bda37c36d12ea78f591eb3ea7aa3aa63
+          path: .qa-erp-legacy
+          persist-credentials: false
+
+      - name: Build the pre-upgrade ERP image
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .qa-erp-legacy
+          file: .qa-erp-legacy/Dockerfile
+          load: true
+          push: false
+          tags: erp-api:legacy-ci
+          cache-from: type=gha,scope=erp-api
+
+      - name: Prove upgrade and rollback with a previous ERP PostgreSQL archive
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        env:
+          ERP_UPGRADE_FROM_IMAGE: erp-api:legacy-ci
+        run: |
+          test "$(git -C .qa-erp-legacy rev-parse HEAD)" = 42464834bda37c36d12ea78f591eb3ea7aa3aa63
+          bash scripts/test-accounting-staging.sh
+
       - name: Package qualified ERP images for isolated staging
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
         env:

@@ -43,8 +43,12 @@ cargo run -p ovf-erp-server
 
 ```sh
 export OVF_OIDC_JWKS_URL="https://auth.example.com/auth/v1/oidc/certs"
-export OVF_OIDC_ISSUER="https://auth.example.com/auth/v1"
-export OVF_OIDC_AUDIENCE="ovf-api"
+export OVF_OIDC_ISSUER="https://auth.example.com/auth/v1/"
+export OVF_OIDC_AUDIENCE="openviet-erp"
+export OVF_OIDC_CLIENT_ID="openviet-erp"
+export OVF_OIDC_AUTHORIZE_URL="https://auth.example.com/auth/v1/oidc/authorize"
+export OVF_OIDC_TOKEN_URL="https://auth.example.com/auth/v1/oidc/token"
+export OVF_OIDC_SCOPES="openid profile email ovf_tenant"
 export DATABASE_URL="postgres://ovf_app:<password>@127.0.0.1:55432/openviet_framework"
 
 cargo run -p ovf-erp-server

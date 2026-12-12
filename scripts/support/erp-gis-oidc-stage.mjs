@@ -237,6 +237,7 @@ export async function startErpOidcStage(directory, gisSource, provider) {
     compose('up', '--detach', '--wait', '--wait-timeout', '120', 'api', 'web');
     return { ...oidc, owner, outsider, approver, unassigned, unmappedRole, gisClientSecret, caFile, mapped, stop };
   } catch (error) {
+    try { rauthy?.diagnose(); } catch { /* Preserve the startup failure. */ }
     try { console.error(compose('ps', '--all').toString()); } catch { /* Preserve the startup failure. */ }
     await stop();
     throw error;

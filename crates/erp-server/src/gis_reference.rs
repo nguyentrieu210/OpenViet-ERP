@@ -8,7 +8,9 @@ use ovf_core::DocumentState;
 use ovf_engine::{
     Action, CedarAuthorizer, DocumentRecord, DocumentStore, PgDocumentStore, Principal,
 };
-use ovf_server::{verify_bearer_header, ApiError, DocumentRuntime};
+use ovf_server::{ApiError, DocumentRuntime};
+
+use crate::authenticate_extension;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -195,7 +197,7 @@ impl Runtime {
             return Ok(false);
         }
         let roles = actor.role_names();
-        if roles.contains(&"admin") {
+        if actor.capability_role_names().contains(&"admin") {
             return Ok(true);
         }
         let rules = self
@@ -293,7 +295,7 @@ async fn get_reference(
     Path(expense_id): Path<Uuid>,
 ) -> Result<Json<ReferenceView>, ApiError> {
     let runtime = require_runtime(runtime)?;
-    let actor = verify_bearer_header(runtime.documents.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&runtime.documents, &headers).await?;
     let claim = runtime.authorized_expense(&actor, expense_id).await?;
     let tenant = actor.tenant_id();
     let mut tx = runtime.scoped(tenant).await?;
@@ -328,7 +330,7 @@ async fn attach_reference(
     Json(input): Json<AttachInput>,
 ) -> Result<Json<LinkedProject>, ApiError> {
     let runtime = require_runtime(runtime)?;
-    let actor = verify_bearer_header(runtime.documents.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&runtime.documents, &headers).await?;
     let _ = runtime.authorized_expense(&actor, expense_id).await?;
     if !runtime.can_update_claim(&actor, expense_id).await? {
         return Err(api_error(

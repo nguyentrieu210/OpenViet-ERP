@@ -18,6 +18,8 @@ Cấu hình CORS của client công khai với đúng origin HTTPS ERP. Client c
 
 Tạo thuộc tính người dùng `tenant_id` do quản trị viên kiểm soát với `user_editable: false`. Tạo scope `ovf_tenant` và đặt `attr_include_access: ["tenant_id"]`; scope này tạo `custom.tenant_id` trong access token. Gán UUID tenant ERP đã duyệt và vai trò nghiệp vụ `viewer`, `editor`, `approver` hoặc `admin` cho từng người theo công việc. Tài khoản chưa được cấp tenant hoặc vai trò hợp lệ nhận `identity_access_pending`. Vai trò quản trị IdP `rauthy_admin` đứng một mình không cấp quyền ERP. Quyền tổ chức/dự án GIS được kiểm tra độc lập bằng phiên GIS. [Ví dụ bootstrap đúng phiên bản Rauthy](https://github.com/sebadob/rauthy/tree/2b65df9070d02c6b612d933262e818e31d90802c/bootstrap)
 
+API kế toán và tham chiếu GIS dùng cùng phép ánh xạ issuer, subject và trạng thái thành viên như API chứng từ Framework. Nếu đã có liên kết thành viên, thu hồi liên kết đó làm mất quyền trên cả ba API dù access token đã cấp còn hạn. Bút toán vẫn yêu cầu vai trò kế toán tương ứng và cùng tenant; người phê duyệt phiếu không tự có quyền sửa tham chiếu.
+
 Profile `oidc` tùy chọn dùng image Rauthy `0.38.0` ghim digest. Chỉ khởi động profile khi đã cung cấp tệp cấu hình, bootstrap, thư mục dữ liệu và TLS do người vận hành quản lý. Các tệp cấu hình/TLS được mount chỉ đọc, dữ liệu được ghi bằng UID/GID 10001. Cổng Rauthy nội bộ chỉ publish ở `127.0.0.1:18443`; đưa origin công khai qua reverse proxy đã được phê duyệt. Dùng tệp môi trường riêng cho khóa mã hóa, bí mật cụm và cấu hình email. Không đưa bí mật hoặc tệp dữ liệu thật vào repository. Nếu đang phục vụ một issuer hiện hữu, duy trì issuer, khóa ký và ánh xạ danh tính cho đến khi đã nghiệm thu chuyển đổi.
 
 ## Nâng cấp và quay lui
@@ -30,5 +32,7 @@ Profile `oidc` tùy chọn dùng image Rauthy `0.38.0` ghim digest. Chỉ khởi
 ## Bằng chứng trên GitHub Actions
 
 Workflow Docker kiểm thử PostgreSQL và bản khôi phục, tiếp đó chạy Chromium lần lượt với Keycloak và Rauthy trên cùng bản GIS ghim. Các ca dùng dữ liệu tổng hợp và TLS riêng của runner. Bước Rauthy xác minh claim lồng, ứng dụng từ chối ID token và phiên thiếu quyền, cùng luồng GIS → ERP → GIS và quyền duyệt phiếu.
+
+Job dựng runtime cũ từ chính commit ERP `42464834bda37c36d12ea78f591eb3ea7aa3aa63` để tạo bộ dữ liệu. Bản sao khôi phục được nâng từ migration Framework 9 lên 24 và phải đọc được báo cáo kế toán và tham chiếu GIS cũ. Ca quay lui khôi phục cùng bản sao lưu trước nâng cấp vào một cơ sở dữ liệu thứ ba, rồi dùng image cũ để kiểm tra lại các bản ghi bằng role ứng dụng.
 
 Trên nhánh PR nâng cấp, job chỉ đóng gói hai image staging sau khi tất cả ca kiểm thử đạt. Artifacts của repository riêng có tên `erp-staging-images-<sha>`, lưu trong một ngày và chứa `erp-images.tar.gz` cùng tệp SHA-256. Dùng các tag `erp-api:qa-<sha>` và `erp-web:qa-<sha>` từ đúng run. Trước khi nạp vào staging, kiểm tra `sha256sum -c erp-images.tar.gz.sha256` và đối chiếu SHA trong job summary. Workflow không xuất bản các image QA vào GHCR.

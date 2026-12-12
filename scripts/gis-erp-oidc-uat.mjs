@@ -117,7 +117,7 @@ async function erpRequest(context, method, path, expected, bearer, data) {
     method, data, headers: bearer ? { Authorization: bearer } : {}, maxRedirects: 0,
   });
   assert.equal(response.status(), expected, `${method} ${path}`);
-  return response.json();
+  return expected === 204 ? null : response.json();
 }
 
 async function gisProject(context, path, expectedStatus) {
@@ -263,6 +263,10 @@ try {
     const approvalPage = await approvalContext.newPage();
     await approvalPage.goto(erpOrigin + '/');
     const { bearer: approverBearer } = await erpLogin(approvalPage, stage.approver, stage, { fresh: true });
+    assert.equal((await erpRequest(approvalContext, 'GET', referencePath, 200, approverBearer)).can_attach, false);
+    await erpRequest(approvalContext, 'PUT', referencePath, 403, approverBearer, {
+      expected_expense_version: draft.version, reference: stage.mapped.reference,
+    });
     const workflow = `${claimsPath}/${draft.id}/workflow`;
     const pending = await erpRequest(ownerContext, 'POST', workflow, 200, ownerBearer, {
       expected_version: draft.version, action: 'request_approval',
@@ -275,8 +279,17 @@ try {
     assert.equal(approved.workflow_state, 'approved');
     assert.equal(approved.version, pending.version + 1);
     assert.deepEqual((await readLink()).linked, { project: stage.mapped, open_url: workspaceUrl });
-    await approvalContext.close();
     console.log('PASS: Rauthy ExpenseClaim creator and other tenant rejected; assigned same-tenant approver approved');
+
+    // Register both genuine issuer/subject pairs before exercising directory revocation.
+    await erpRequest(ownerContext, 'GET', '/api/organizations', 200, ownerBearer);
+    await erpRequest(approvalContext, 'GET', '/api/organizations', 200, approverBearer);
+    await erpRequest(ownerContext, 'DELETE', `/api/organization/members/${stage.approver.subject}`, 204, ownerBearer);
+    await erpRequest(approvalContext, 'GET', '/api/auth/me', 403, approverBearer);
+    await erpRequest(approvalContext, 'GET', referencePath, 403, approverBearer);
+    await erpRequest(approvalContext, 'GET', '/api/accounting/accounts?company=QA', 403, approverBearer);
+    await approvalContext.close();
+    console.log('PASS: ERP directory revocation denied the same signed Rauthy token across document, GIS reference and accounting routes');
   }
 
   gis.revokeOwnerProjectAccess();

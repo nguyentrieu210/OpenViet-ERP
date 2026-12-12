@@ -16,7 +16,7 @@ use ovf_accounting::{
 };
 use ovf_core::{AppManifest, AppRegistry};
 use ovf_engine::{
-    CedarAuthorizer, DocumentService, MemoryDocumentStore, PgDocumentStore, TokenVerifier,
+    CedarAuthorizer, DocumentService, EngineError, MemoryDocumentStore, PgDocumentStore, Principal,
 };
 use ovf_server::{
     bind_addr_from_env, build_plugin_runtime, build_registry_with_manifests,
@@ -25,7 +25,7 @@ use ovf_server::{
     init_blob_store, init_verifier, maybe_spawn_outbox_worker,
     rate_limit::{rate_limit_middleware, RateLimiter},
     runtime_mode_from_env,
-    shutdown_signal, validate_production_config, verify_bearer_header,
+    shutdown_signal, validate_production_config,
     ApiError, AppState, DocumentRuntime, VALIDATE_BODY_LIMIT, WRITE_BODY_LIMIT,
 };
 use serde::Deserialize;
@@ -36,12 +36,34 @@ use uuid::Uuid;
 #[derive(Clone)]
 struct AccountingRuntime {
     service: Arc<AccountingService>,
-    verifier: Arc<dyn TokenVerifier>,
+    documents: DocumentRuntime,
 }
 
 #[derive(Clone)]
 struct AccountingState {
     runtime: Option<AccountingRuntime>,
+}
+
+async fn authenticate_extension(
+    runtime: &DocumentRuntime,
+    headers: &HeaderMap,
+) -> Result<Principal, ApiError> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 65_536)
+        .ok_or_else(|| EngineError::Unauthorized("Authorization Bearer token required".into()))?;
+    // Apply the same issuer and membership checks that Framework uses for document routes.
+    if token.starts_with(ovf_engine::organizations::SESSION_PREFIX) {
+        return Ok(runtime
+            .service
+            .resolve_organization_session_for_issuer(token, runtime.verifier.expected_issuer())
+            .await?);
+    }
+    let identity = runtime.verifier.verify_identity(token).await?;
+    Ok(runtime.service.resolve_identity_tenant(&identity).await?)
 }
 
 fn map_accounting_error(err: AccountingError) -> ApiError {
@@ -98,7 +120,7 @@ async fn list_accounts(
     Query(q): Query<CompanyQuery>,
 ) -> Result<Json<Vec<ovf_accounting::Account>>, ApiError> {
     let rt = require_accounting(&state)?;
-    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
     let rows = rt
         .service
         .list_accounts(&actor, &q.company)
@@ -113,7 +135,7 @@ async fn create_account(
     Json(input): Json<CreateAccountInput>,
 ) -> Result<(StatusCode, Json<ovf_accounting::Account>), ApiError> {
     let rt = require_accounting(&state)?;
-    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
     let acct = rt
         .service
         .create_account(&actor, input)
@@ -128,7 +150,7 @@ async fn list_journals(
     Query(q): Query<CompanyQuery>,
 ) -> Result<Json<Vec<ovf_accounting::JournalEntry>>, ApiError> {
     let rt = require_accounting(&state)?;
-    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
     let rows = rt
         .service
         .list_journals(&actor, &q.company)
@@ -143,7 +165,7 @@ async fn create_journal(
     Json(input): Json<CreateJournalInput>,
 ) -> Result<(StatusCode, Json<ovf_accounting::JournalEntry>), ApiError> {
     let rt = require_accounting(&state)?;
-    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
@@ -169,7 +191,7 @@ async fn post_journal(
     Json(body): Json<PostJournalRequest>,
 ) -> Result<Json<ovf_accounting::JournalEntry>, ApiError> {
     let rt = require_accounting(&state)?;
-    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
     let posted = rt
         .service
         .post_journal(&actor, &body.company_code, id, body.expected_version)
@@ -193,7 +215,7 @@ async fn reverse_journal(
     Json(body): Json<ReverseJournalRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let rt = require_accounting(&state)?;
-    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
@@ -239,7 +261,7 @@ async fn report_trial_balance(
     Query(q): Query<TrialBalanceQuery>,
 ) -> Result<Response, ApiError> {
     let rt = require_accounting(&state)?;
-    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
     let report = rt
         .service
         .trial_balance_report(&actor, &q.company, q.as_of)
@@ -268,7 +290,7 @@ async fn report_account_ledger(
     Query(q): Query<AccountLedgerQuery>,
 ) -> Result<Response, ApiError> {
     let rt = require_accounting(&state)?;
-    let actor = verify_bearer_header(rt.verifier.as_ref(), &headers).await?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
     let report = rt
         .service
         .account_ledger_report(&actor, &q.company, &q.account, q.from, q.to)
@@ -390,10 +412,10 @@ async fn init_runtimes(
         let gis =
             gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?;
         return Ok(ErpRuntimes {
-            documents: Some(documents),
+            documents: Some(documents.clone()),
             accounting: Some(AccountingRuntime {
                 service: Arc::new(AccountingService::new(acc_authz, acc_store)),
-                verifier,
+                documents,
             }),
             gis,
         });
@@ -405,22 +427,23 @@ async fn init_runtimes(
         eprintln!(
             "WARNING: OVF_DEV_MEMORY_STORE=1 enabled — ERP documents and accounting ledger are stored in ephemeral memory only."
         );
+        let documents = DocumentRuntime {
+            service: Arc::new(
+                DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
+                    .with_blobs(blobs),
+            ),
+            verifier,
+            backend: "memory",
+            auth_mode,
+        };
         return Ok(ErpRuntimes {
-            documents: Some(DocumentRuntime {
-                service: Arc::new(
-                    DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
-                        .with_blobs(blobs),
-                ),
-                verifier: verifier.clone(),
-                backend: "memory",
-                auth_mode,
-            }),
+            documents: Some(documents.clone()),
             accounting: Some(AccountingRuntime {
                 service: Arc::new(AccountingService::new(
                     acc_authz,
                     Arc::new(MemoryAccountingStore::new()),
                 )),
-                verifier,
+                documents,
             }),
             gis: None,
         });
@@ -482,7 +505,7 @@ mod tests {
         http::{Method, Request},
     };
     use http_body_util::BodyExt;
-    use ovf_engine::{Hs256JwtVerifier, Principal, Role, DEFAULT_AUDIENCE, DEFAULT_ISSUER};
+    use ovf_engine::{Hs256JwtVerifier, Role, DEFAULT_AUDIENCE, DEFAULT_ISSUER};
     use tower::ServiceExt;
 
     const TEST_SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
@@ -492,23 +515,23 @@ mod tests {
         let plugins = Arc::new(build_plugin_runtime().unwrap());
         let verifier =
             Hs256JwtVerifier::new(TEST_SECRET, DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
-        let verifier_arc: Arc<dyn TokenVerifier> = Arc::new(verifier.clone());
+        let documents = DocumentRuntime {
+            service: Arc::new(DocumentService::new(
+                registry.clone(),
+                Arc::new(CedarAuthorizer::new().unwrap()),
+                Arc::new(MemoryDocumentStore::new()),
+            )),
+            verifier: Arc::new(verifier.clone()),
+            backend: "memory",
+            auth_mode: "hs256_dev",
+        };
 
         let router = build_erp_router(
             AppState {
                 platform: "OpenVietERP",
-                registry: registry.clone(),
+                registry,
                 plugins,
-                documents: Some(DocumentRuntime {
-                    service: Arc::new(DocumentService::new(
-                        registry,
-                        Arc::new(CedarAuthorizer::new().unwrap()),
-                        Arc::new(MemoryDocumentStore::new()),
-                    )),
-                    verifier: verifier_arc.clone(),
-                    backend: "memory",
-                    auth_mode: "hs256_dev",
-                }),
+                documents: Some(documents.clone()),
             },
             AccountingState {
                 runtime: Some(AccountingRuntime {
@@ -516,7 +539,7 @@ mod tests {
                         Arc::new(AccountingAuthorizer::new().unwrap()),
                         Arc::new(MemoryAccountingStore::new()),
                     )),
-                    verifier: verifier_arc,
+                    documents,
                 }),
             },
             None,

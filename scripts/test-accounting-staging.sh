@@ -6,6 +6,7 @@ scope="erp-staging-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-$$}"
 pg="$scope-postgres"
 api="$scope-api"
 restored_api="$scope-restored"
+rollback_api="$scope-rollback"
 web="$scope-web"
 guard="$scope-runtime-guard"
 tenant_a=11111111-1111-4111-8111-111111111111
@@ -19,11 +20,11 @@ export ERP_GIS_PROJECTS='[{"tenant_id":"11111111-1111-4111-8111-111111111111","p
 cleanup() {
   local status=$?
   if (( status != 0 )); then
-    for container in "$api" "$restored_api" "$web" "$pg" "$guard"; do
+    for container in "$api" "$restored_api" "$rollback_api" "$web" "$pg" "$guard"; do
       docker logs --tail 25 "$container" 2>/dev/null || true
     done
   fi
-  docker rm -fv "$web" "$restored_api" "$api" "$pg" "$guard" >/dev/null 2>&1 || true
+  docker rm -fv "$web" "$restored_api" "$rollback_api" "$api" "$pg" "$guard" >/dev/null 2>&1 || true
   docker network rm "$scope" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -64,10 +65,11 @@ echo 'PASS: ERP production runtime rejected all three disallowed development fal
 
 start_api() {
   local name=$1 alias=$2 database=$3 migrate=$4
+  local image=${5:-${ERP_API_IMAGE:-erp-api:ci}}
   docker run -d --name "$name" --network "$scope" --network-alias "$alias" \
     -p 127.0.0.1::8080 -e OVF_ENV=development -e OVF_AUTH_SECRET -e "OVF_AUTO_MIGRATE=$migrate" \
     -e ERP_GIS_ORIGIN -e ERP_GIS_PROJECTS \
-    -e "DATABASE_URL=postgres://ovf_app:$app_password@postgres:5432/$database" "${ERP_API_IMAGE:-erp-api:ci}" >/dev/null
+    -e "DATABASE_URL=postgres://ovf_app:$app_password@postgres:5432/$database" "$image" >/dev/null
 }
 
 wait_for_http() {
@@ -79,7 +81,7 @@ wait_for_http() {
   curl -fsS "$url/api/health" >/dev/null
 }
 
-start_api "$api" api openviet_erp 1
+start_api "$api" api openviet_erp 1 "${ERP_UPGRADE_FROM_IMAGE:-}"
 docker run -d --name "$web" --network "$scope" -p 127.0.0.1::80 \
   -e OVF_SITE_ADDRESS=:80 "${ERP_WEB_IMAGE:-erp-web:ci}" >/dev/null
 web_url="http://$(docker port "$web" 80/tcp)"
@@ -92,6 +94,15 @@ export ERP_GIS_VIEWER_TOKEN="$(node scripts/mint-dev-jwt.mjs "$tenant_a" staging
 node scripts/accounting-staging-uat.mjs seed
 ERP_GIS_TEST_EXPENSE_ID="$(node scripts/gis-reference-staging-uat.mjs seed)"
 export ERP_GIS_TEST_EXPENSE_ID
+
+framework_migration() {
+  docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -qAt -U postgres -d "$1" \
+    -c 'SELECT max(version) FROM public._sqlx_migrations WHERE version < 10000 AND success'
+}
+
+if [[ -n "${ERP_UPGRADE_FROM_IMAGE:-}" ]]; then
+  test "$(framework_migration openviet_erp)" = 9
+fi
 
 source_dsn="postgresql://postgres@/openviet_erp"
 restore_dsn="postgresql://postgres@/erp_restored"
@@ -154,7 +165,9 @@ fi
 grep -Fq 'posted GL entries are immutable' <<< "$mutation_log"
 echo 'PASS: restored GL trigger blocked an update by the application role'
 
-start_api "$restored_api" restored-api erp_restored 0
+restore_auto_migrate=0
+if [[ -n "${ERP_UPGRADE_FROM_IMAGE:-}" ]]; then restore_auto_migrate=1; fi
+start_api "$restored_api" restored-api erp_restored "$restore_auto_migrate"
 export OVF_STAGING_URL="http://$(docker port "$restored_api" 8080/tcp)"
 wait_for_http "$OVF_STAGING_URL"
 node scripts/accounting-staging-uat.mjs restored
@@ -167,6 +180,28 @@ gis_counts="$(docker exec -e "PGPASSWORD=$app_password" "$pg" psql -X -v ON_ERRO
 test "$gis_counts" = "$(printf '0\n0\n1')"
 echo 'PASS: restored reference RLS scoped the same application connection by tenant'
 echo 'PASS: restored ERP read reports with its regular application role and preserved tenant isolation'
+
+if [[ -n "${ERP_UPGRADE_FROM_IMAGE:-}" ]]; then
+  test "$(framework_migration erp_restored)" = 24
+  test "$(framework_migration openviet_erp)" = 9
+  echo 'PASS: Framework 1.3 migrated a restored Framework 1.2.1 database and read the existing ERP accounting and GIS reference data'
+  docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    -c 'CREATE DATABASE erp_rollback' -c 'GRANT CREATE ON DATABASE erp_rollback TO ovf_app'
+  docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d erp_rollback \
+    -c 'GRANT USAGE, CREATE ON SCHEMA public TO ovf_app'
+  docker exec -i -e DATABASE_URL=postgresql://postgres@/erp_rollback "$pg" sh -s <<'ROLLBACK_TEST'
+set -eu
+set -- /tmp/erp-staging-backup/*.dump
+sh /erp-ops/restore.sh "$1"
+ROLLBACK_TEST
+  start_api "$rollback_api" rollback-api erp_rollback 0 "$ERP_UPGRADE_FROM_IMAGE"
+  OVF_STAGING_URL="http://$(docker port "$rollback_api" 8080/tcp)"
+  wait_for_http "$OVF_STAGING_URL"
+  node scripts/accounting-staging-uat.mjs restored
+  node scripts/gis-reference-staging-uat.mjs restored
+  test "$(framework_migration erp_rollback)" = 9
+  echo 'PASS: the pre-upgrade archive restored into a separate database and the previous ERP runtime read its accounting and GIS data'
+fi
 
 if [[ -n "${ERP_GIS_BROWSER_SOURCE:-}" ]]; then
   OVF_STAGING_URL="$web_url" node scripts/gis-erp-browser-uat.mjs

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -103,13 +103,23 @@ enable = false
   const stop = () => {
     docker('rm', '--force', '--volumes', name);
   };
+  const diagnose = () => {
+    const status = docker('inspect', '--format', '{{.State.Status}} exit={{.State.ExitCode}}', name).toString().trim();
+    console.error(`Rauthy container status: ${status}`);
+    const result = spawnSync('docker', ['logs', '--tail', '35', name], { encoding: 'utf8', timeout: 5000 });
+    const secrets = [gisClientSecret, ...identities.map(identity => identity.password), env.ENC_KEYS,
+      env.HQL_SECRET_RAFT, env.HQL_SECRET_API, env.BOOTSTRAP_ADMIN_PASSWORD_PLAIN];
+    for (const line of (result.stdout + result.stderr).split('\n').filter(line => /\b(?:ERROR|WARN)\b/.test(line))) {
+      console.error(secrets.reduce((message, secret) => message.replaceAll(secret, '[redacted]'), line));
+    }
+  };
   try {
     docker('run', '--detach', '--name', name, '--user', '10001:10001',
       '--security-opt', 'no-new-privileges:true', '--cap-drop', 'ALL', '--publish', '127.0.0.1:18443:8443',
       ...['ENC_KEYS', 'ENC_KEY_ACTIVE', 'HQL_SECRET_RAFT', 'HQL_SECRET_API', 'BOOTSTRAP_ADMIN_PASSWORD_PLAIN'].flatMap(key => ['--env', key]),
       '--volume', `${config}:/app/config.toml:ro`, '--volume', `${bootstrap}:/app/bootstrap:ro`,
       '--tmpfs', '/app/data:uid=10001,gid=10001,mode=0700', '--volume', `${tls}:/app/tls:ro`, image);
-    return { stop };
+    return { diagnose, stop };
   } catch (error) {
     try { stop(); } catch { /* Preserve the startup diagnostic. */ }
     throw error;
