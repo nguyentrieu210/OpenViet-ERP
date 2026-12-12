@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: nguyentrieu210/OpenViet-Framework
-          ref: 9a7781ff0cbd33be7d194244a88d41b581743f82
+          ref: 5bc9b6bb6682e308b0d3ab67fd90bb04ac392974
           persist-credentials: false
           path: .qa-framework
       - uses: actions/setup-node@v4
@@ -25,6 +25,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .qa-framework -> target
+          cache-on-failure: true
       - name: Run the pinned Framework server and web with Chromium
         working-directory: .qa-framework
         run: |

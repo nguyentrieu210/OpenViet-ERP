@@ -105,7 +105,7 @@ try {
   const [app]=await Promise.all([context.waitForEvent('page'),card.getByRole('link').click()]);
   await app.waitForLoadState('domcontentloaded');
   assert.equal(new URL(app.url()).origin,gisOrigin);
-  assert.equal((await context.request.get(gisOrigin+'/api/v1/me')).status(),200);
+  await expect.poll(async()=>app.evaluate(async()=>(await fetch('/api/v1/me',{cache:'no-store'})).status).catch(()=>0),{timeout:15000}).toBe(200);
   console.log('PASS Rauthy login, owner bootstrap via GIS, launch with active GIS session');
   idp.stop();idp=null;
   await page.goto('http://127.0.0.1:4173/marketplace');
