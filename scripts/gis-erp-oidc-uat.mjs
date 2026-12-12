@@ -38,6 +38,7 @@ async function newContext(browser, { issuer }) {
 
 async function signInAtProvider(page, identity) {
   if (provider === 'rauthy') {
+    await page.waitForLoadState('networkidle', { timeout: 15_000 });
     const email = page.locator('input[type="email"], input[name="email"]').first();
     const password = page.locator('input[type="password"]').first();
     await email.fill(identity.email);
@@ -72,20 +73,27 @@ async function erpLogin(page, identity, { issuer, erpAudience, authorizeUrl, tok
     const url = new URL(request.url());
     return request.method() === 'GET' && url.origin + url.pathname === authorizeUrl;
   });
-  const tokens = page.waitForResponse(response => response.url() === tokenUrl && response.request().method() === 'POST');
-  const verified = page.waitForResponse(response => response.url() === erpOrigin + '/api/auth/me');
+  const exchange = Promise.all([
+    page.waitForResponse(response => response.url() === tokenUrl && response.request().method() === 'POST', { timeout: 60_000 }),
+    page.waitForResponse(response => response.url() === erpOrigin + '/api/auth/me', { timeout: 60_000 }),
+  ]);
+  // A failed login action can exit before the independent waits finish.
+  void authorization.catch(() => {});
+  void exchange.catch(() => {});
   await dialog.getByRole('button', { name: 'Đăng nhập bằng SSO (OIDC)', exact: true }).click();
   const authorizationQuery = new URL((await authorization).url()).searchParams;
   assert.equal(authorizationQuery.get('code_challenge_method'), 'S256');
   assert.equal(authorizationQuery.get('client_id'), 'openviet-erp');
   assert.equal(authorizationQuery.get('redirect_uri'), erpOrigin + '/');
   if (provider === 'rauthy') assert(authorizationQuery.get('scope').split(' ').includes('ovf_tenant'));
-  if (fresh) await signInAtProvider(page, identity);
-  const tokenResponse = await tokens;
+  if (fresh) {
+    await page.waitForURL(url => url.origin + url.pathname === authorizeUrl, { waitUntil: 'load' });
+    await signInAtProvider(page, identity);
+  }
+  const [tokenResponse, principalResponse] = await exchange;
   assert.equal(tokenResponse.status(), 200, 'The provider exchanged the PKCE code');
   const { access_token: accessToken, id_token: idToken } = await tokenResponse.json();
   assert(accessToken && idToken, 'OIDC returned distinct access and ID tokens');
-  const principalResponse = await verified;
   assert.equal(principalResponse.status(), permitted ? 200 : 403, 'ERP checked the access token against live JWKS and tenant roles');
   const principal = await principalResponse.json();
   const bearer = await principalResponse.request().headerValue('authorization');
