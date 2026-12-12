@@ -12,6 +12,8 @@ jobs:
         run: npm install --ignore-scripts --no-fund --no-audit playwright-core@1.56.1
       - name: Verify DEV HTTPS, access boundary, OIDC, services, Workbench and HMR
         env:
+          QAUSER: ${{ secrets.OVP0_USER_20261212 }}
+          INIT: ${{ secrets.OVP0_INIT_20261212 }}
           STAGE: ${{ secrets.OVP0_GATE_20261212 }}
         run: |
           node --input-type=module <<'JS'
@@ -73,5 +75,46 @@ jobs:
             console.log('Rendered',await page.title(),'HMR',connected,'uncaught',errors.length);
             assert(connected);
             assert.deepEqual(errors,[]);
+            const authPage=await context.newPage();
+            authPage.on('response',r=>{if(r.status()>=400 && r.status()!==401)console.log('SSO status',r.status(),new URL(r.url()).pathname.slice(0,70))});
+            const callback=authPage.waitForResponse(r=>r.url().startsWith(origin+'/api/v1/auth/callback/rauthy'),{timeout:80000});
+            callback.catch(()=>{});
+            try {
+              await authPage.goto(origin+'/api/v1/auth/login/rauthy?return_to=/');
+              const email=authPage.locator('input[type=email],input[name=email]').first();
+              await email.fill('qa-p0@openviet.invalid');
+              const pwd=authPage.locator('input[type=password]').first();
+              if(!await pwd.isVisible())await email.press('Enter');
+              assert.equal(new URL(authPage.url()).origin,origin);
+              await pwd.fill(process.env.QAUSER);
+              await pwd.press('Enter');
+              const status=(await callback).status();
+              console.log('SSO callback',status);
+              assert([302,303,307].includes(status));
+            }catch(e){console.log('SSO failed at',new URL(authPage.url()).pathname,'error',e.name); throw Error('Rauthy browser flow failed')}
+            const api=async (path,method='GET',data,extra={})=>{
+              const r=await context.request.fetch(origin+'/api/v1/'+path,{method,data,headers:{...headers,...extra},maxRedirects:0});
+              console.log(method,path.replace(/[0-9a-f-]{36}/g,'fixture'),r.status());
+              assert(r.ok());
+              return r.json();
+            };
+            const who=await api('me');
+            assert.equal(who.identity_provider,'rauthy');
+            const csrf={'x-openvietgis-csrf':(await api('auth/csrf')).token};
+            const initialized=(await api('bootstrap/status')).initialized;
+            if(!initialized){
+              const body=await api('bootstrap/initialize','POST',{organization_name:'OpenViet P0 staging',organization_slug:'openviet-p0-stage'},{...csrf,'X-Ovp0-Initial':process.env.INIT});
+              assert(body.organization_id);
+            }
+            const orgs=await api('me/organizations');
+            const org=orgs[0]?.organization_id??orgs[0]?.id??orgs[0]?.organization?.id;
+            if(!org){console.log(Object.keys(orgs),Object.keys(orgs[0]??{}));throw Error('missing organization')}
+            const path='organizations/'+org+'/projects';
+            const projects=await api(path);
+            const project=projects.find(p=>p.slug==='p0-gis-erp')??await api(path,'POST',{name:'P0 GIS ERP',slug:'p0-gis-erp'},csrf);
+            assert(project.id);
+            assert.equal((await api(path+'/'+project.id)).id,project.id);
+            console.log('Authenticated staging project read succeeded');
+            // POST_LOGIN
           } finally { await browser.close() }
           JS
