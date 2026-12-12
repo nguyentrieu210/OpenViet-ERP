@@ -1,3 +1,4 @@
+import './gis-expense.css';
 import React, { useEffect, useState } from 'react';
 import { Alert, Button } from '@arco-design/web-react';
 import { useWorkbench, type ListResult } from '@openviet-framework/workbench';
@@ -173,7 +174,7 @@ function GisExpenseSession({ authToken }: { authToken: string }) {
   }
 
   return (
-    <section className="form-panel" aria-label="Tham chiếu dự án GIS">
+    <section className="erp-project-form" aria-label="Tham chiếu dự án GIS">
       {claimsError && <Alert type="error" content={claimsError} />}
       <div className="form-grid">
         <label>
@@ -246,8 +247,17 @@ function GisExpenseSession({ authToken }: { authToken: string }) {
 
 export function GisExpensePanel() {
   const { authToken, principal, openSessionDialog } = useWorkbench();
-  if (!authToken || !principal) {
-    return <Button onClick={openSessionDialog}>Đăng nhập để xem phiếu</Button>;
-  }
-  return <GisExpenseSession key={principal.tenant_id + '/' + principal.user_id} authToken={authToken} />;
+  return (
+    <div className="panel erp-expense">
+      <header className="panel-header">
+        <div>
+          <h1 className="panel-h1">Chi khảo sát GIS</h1>
+          <p className="panel-subtitle">Chọn phiếu đã lưu để xem hoặc liên kết dự án OpenVietGIS.</p>
+        </div>
+      </header>
+      {!authToken || !principal
+        ? <Button type="primary" onClick={openSessionDialog}>Đăng nhập để xem phiếu</Button>
+        : <GisExpenseSession key={principal.tenant_id + '/' + principal.user_id} authToken={authToken} />}
+    </div>
+  );
 }
