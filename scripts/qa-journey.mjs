@@ -121,8 +121,9 @@ async function login(id,client,context,fresh){
 
 const contexts={};
 async function identify(){
-  provider=await startRauthyProvider({directory:scratch,erpOrigin,frameworkOrigin,gisOrigin,gisClientSecret:secret(),identities});
-  const conf=await poll(()=>oidcJson('.well-known/openid-configuration').catch(()=>null),'Rauthy discovery');
+  const mask=process.umask(0o022); // Public files within a private 0700 scratch dir, read by UID 10001 in the container.
+  try { provider=await startRauthyProvider({directory:scratch,erpOrigin,frameworkOrigin,gisOrigin,gisClientSecret:secret(),identities}); }finally{process.umask(mask);}
+  const conf=await poll(()=>oidcJson('.well-known/openid-configuration').catch(()=>null),'Rauthy discovery',40).catch(e=>{provider.diagnose();throw e;});
   assert.equal(conf.issuer,rauthyIssuer);
   assert.equal(conf.jwks_uri,rauthyIssuer+'oidc/certs');
   await listen(createServer(async(req,res)=>{
@@ -154,5 +155,4 @@ async function stop(){
   provider?.stop();
   rmSync(scratch,{recursive:true,force:true});
 }
-
 try{await identify();}catch(e){ console.log('Login failed',e.name,e.message.split('\n')[0].split('?')[0].slice(0,95));process.exitCode=1; }finally{await stop();}
