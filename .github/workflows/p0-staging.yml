@@ -71,7 +71,7 @@ jobs:
             let connected=false;
             const errors=[];
             page.on('websocket',ws=>{if(ws.url().startsWith('wss://dev.openvietgis.cloud/__ovg_hmr'))ws.on('framereceived',e=>{if(String(e.payload).includes('"connected"'))connected=true})});
-            page.on('pageerror',e=>{errors.push(e.name);console.log(e.name,e.message.split('?')[0].slice(0,150))});
+            page.on('pageerror',e=>{errors.push(e.name);console.log(e.name)});
             page.on('response',r=>{if(r.status()>=400 && r.status()!==401 && new URL(r.url()).origin===origin)errors.push([r.status(),new URL(r.url()).pathname.slice(-100)])});
             await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:160000});
             await page.waitForFunction(()=>document.querySelector('#root')?.innerText.trim().length>10,undefined,{timeout:60000});
@@ -81,7 +81,7 @@ jobs:
             assert.deepEqual(errors,[]);
             // Trusted CDN addresses only on the isolated ingress
             const authPage=await context.newPage();
-            authPage.on('pageerror',e=>console.log('Rauthy page',e.name,e.message.split('?')[0].slice(0,85)));
+            authPage.on('pageerror',e=>console.log('Rauthy page',e.name));
             authPage.on('response',r=>{if(r.request().method()==='POST')console.log('SSO POST',r.status(),new URL(r.url()).pathname.slice(0,50))});
             authPage.on('response',r=>{if(r.status()>=400 && r.status()!==401)console.log('SSO status',r.status(),new URL(r.url()).pathname.slice(0,70))});
             const callback=authPage.waitForResponse(r=>r.url().startsWith(origin+'/api/v1/auth/callback/rauthy'),{timeout:49000});
@@ -90,6 +90,7 @@ jobs:
               await authPage.goto(origin+'/api/v1/auth/login/rauthy?return_to=/');
               const email=authPage.locator('input[type=email],input[name=email]').first();
               await authPage.waitForLoadState('networkidle',{timeout:12000}).catch(()=>{});
+              assert.equal(new URL(authPage.url()).origin,origin);
               await email.fill('qa-p0@openviet.invalid',{timeout:15000});
               console.log('Found login form');
               const pwd=authPage.locator('input[type=password]').first();
@@ -131,22 +132,22 @@ jobs:
             console.log('Module activation',activate.status());
             assert([201,409].includes(activate.status()));
             const areas=await api(mod+'/areas');
-            const area=areas.items.find(a=>a.name==='P0 1212')??await api(mod+'/areas','POST',{name:'P0 1212',kind:'custom'},csrf);
+            const area=areas.items.find(a=>a.name==='P0 main fbdd38ec')??await api(mod+'/areas','POST',{name:'P0 main fbdd38ec',kind:'custom'},csrf);
             assert(area.id && who.id);
             const assignments=await api(mod+'/assignments');
             const assignment=assignments.items.find(a=>a.scope_id===area.id)??await api(mod+'/assignments','POST',{scope_kind:'area',scope_id:area.id,assignee_actor_id:who.id,starts_on:'2026-12-12',target_count:1},csrf);
             assert(assignment.id);
-            console.log('Scoped assignment ready');
+            console.log('Scoped assignment ready on merged staging');
             const apps=[['fw',19585,'openviet-framework','/auth/callback'],['erp',19583,'openviet-erp','/']];
             for (const [key,port,client,callbackPath] of apps) {
               const app=await context.newPage();
               const base='https://127.0.0.1:'+port;
               const prefix=origin+'/__ovp0/'+key;
               app.setDefaultTimeout(21000);
-              app.on('pageerror',e=>console.log(key,'client error',e.name));
+              const routeErrors=[];
+              app.on('pageerror',e=>routeErrors.push(e.name));
               app.on('response',r=>{if(r.status()>=400)console.log(key,'response',r.status(),new URL(r.url()).pathname.slice(0,70))});
               // Read-only transport for loopback clients. Fetch every response from the isolated VPS.
-              const routeErrors=[];
               await app.route(base+'/**',async route=>{
                 try {
                 const req=route.request(),u=new URL(req.url());
@@ -218,6 +219,7 @@ jobs:
                 await app.waitForTimeout(1200);
                 await app.unrouteAll({behavior:'wait'});
                 assert.deepEqual(routeErrors,[]);
+                console.log('Browser accepted',key);
                 await app.close();
               }catch(e){
                 await app.unrouteAll({behavior:"wait"});
