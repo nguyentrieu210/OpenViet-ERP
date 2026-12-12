@@ -131,6 +131,7 @@ jobs:
           cache-on-failure: true
 
       - name: Build the exact GIS Rust API and migration runner
+        id: gis-native
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         working-directory: .qa-gis-source
         run: |
@@ -148,7 +149,7 @@ jobs:
           node scripts/gis-erp-oidc-uat.mjs keycloak
 
       - name: Accept real GIS and ERP sessions and approvals with isolated Rauthy OIDC
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ !cancelled() && steps.gis-native.outcome == 'success' && !startsWith(github.ref, 'refs/tags/v') }}
         env:
           ERP_GIS_BROWSER_SOURCE: ${{ github.workspace }}/.qa-gis-source
         run: node scripts/gis-erp-oidc-uat.mjs rauthy

@@ -159,7 +159,8 @@ export async function startErpOidcStage(directory, gisSource, provider) {
   const approver = makeIdentity('survey-approver', subject('73333333-3333-4333-8333-333333333333'), null, tenant, null, 'approver');
   const unassigned = makeIdentity('survey-unassigned', subject('74444444-4444-4444-8444-444444444444'), null, null, null, 'user');
   const unmappedRole = makeIdentity('survey-other-role', subject('75555555-5555-4555-8555-555555555555'), null, tenant, null, 'user');
-  const identities = provider === 'rauthy' ? [owner, outsider, approver, unassigned, unmappedRole] : [owner, outsider];
+  const sharedEditor = makeIdentity('survey-editor', subject('76666666-6666-4666-8666-666666666666'), null, tenant, null, 'editor');
+  const identities = provider === 'rauthy' ? [owner, outsider, approver, unassigned, unmappedRole, sharedEditor] : [owner, outsider];
   const gisClientSecret = randomBytes(32).toString('hex');
   const mapped = { label: projectLabel, reference: { version: 1, organization_id: organizationId, project_id: projectId } };
   const caFile = join(directory, 'ca.crt');
@@ -235,7 +236,7 @@ export async function startErpOidcStage(directory, gisSource, provider) {
     });
     await once(jwks.listen(44177, '127.0.0.1'), 'listening');
     compose('up', '--detach', '--wait', '--wait-timeout', '120', 'api', 'web');
-    return { ...oidc, owner, outsider, approver, unassigned, unmappedRole, gisClientSecret, caFile, mapped, stop };
+    return { ...oidc, owner, outsider, approver, unassigned, unmappedRole, sharedEditor, gisClientSecret, caFile, mapped, stop };
   } catch (error) {
     try { rauthy?.diagnose(); } catch { /* Preserve the startup failure. */ }
     try { console.error(compose('ps', '--all').toString()); } catch { /* Preserve the startup failure. */ }

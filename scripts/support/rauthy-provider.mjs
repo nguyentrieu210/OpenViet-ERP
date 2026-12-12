@@ -53,7 +53,7 @@ export async function startRauthyProvider({ directory, gisOrigin, erpOrigin, gis
         default_scopes: [...browserScopes, rauthyScope],
       },
     ]),
-    writeJson('roles', [{ name: 'approver' }]),
+    writeJson('roles', [{ name: 'approver' }, { name: 'editor' }]),
     writeJson('user_attributes', [{ name: 'tenant_id', user_editable: false }]),
     writeJson('scopes', [{ name: rauthyScope, attr_include_access: ['tenant_id'] }]),
     writeJson('users', identities.map(identity => ({

@@ -180,7 +180,7 @@ impl Runtime {
     async fn can_update_claim(
         &self,
         actor: &Principal,
-        expense_id: Uuid,
+        claim: &DocumentRecord,
     ) -> Result<bool, ApiError> {
         if self
             .authorizer
@@ -189,7 +189,7 @@ impl Runtime {
                 actor.tenant_id(),
                 APP,
                 DOCTYPE,
-                Some(expense_id),
+                Some(claim.id),
                 Action::Update,
             )
             .is_err()
@@ -204,13 +204,18 @@ impl Runtime {
             .store
             .list_permissions_for_doctype(actor.tenant_id(), APP, DOCTYPE)
             .await?;
-        // Match the pinned Framework Update policy. Only an explicitly linked ERP record is
-        // touched here, so document field permissions still belong to the DocumentService.
+        // Framework reads can honor a share. Attaching changes a separate record and requires
+        // the original claim's Update ownership grant, independent of any Read share.
         let mut matching = rules
             .iter()
             .filter(|rule| roles.contains(&rule.role.as_str()))
             .peekable();
-        Ok(matching.peek().is_none() || matching.any(|rule| rule.allow_update))
+        let is_owner = claim.created_by == actor.user_id();
+        let website_user = actor.user_type() == "website";
+        if matching.peek().is_none() {
+            return Ok(!website_user);
+        }
+        Ok(matching.any(|rule| rule.allow_update && (is_owner || !website_user && !rule.owner_only)))
     }
 
     async fn authorized_expense(
@@ -306,7 +311,7 @@ async fn get_reference(
         .map(|project| runtime.settings.link(project));
     let may_attach = reference.is_none()
         && is_editable_expense(&claim)
-        && runtime.can_update_claim(&actor, expense_id).await?;
+        && runtime.can_update_claim(&actor, &claim).await?;
     let project_options: Vec<_> = runtime
         .settings
         .projects
@@ -331,8 +336,8 @@ async fn attach_reference(
 ) -> Result<Json<LinkedProject>, ApiError> {
     let runtime = require_runtime(runtime)?;
     let actor = authenticate_extension(&runtime.documents, &headers).await?;
-    let _ = runtime.authorized_expense(&actor, expense_id).await?;
-    if !runtime.can_update_claim(&actor, expense_id).await? {
+    let claim = runtime.authorized_expense(&actor, expense_id).await?;
+    if !runtime.can_update_claim(&actor, &claim).await? {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "updating this ExpenseClaim is forbidden",

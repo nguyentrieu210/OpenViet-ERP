@@ -206,6 +206,31 @@ try {
   const readLink = () => erpRequest(ownerContext, 'GET', referencePath, 200, ownerBearer);
   await erpRequest(ownerContext, 'GET', referencePath, 401);
   assert.equal((await readLink()).linked, null);
+  if (provider === 'rauthy') {
+    const editorContext = await newContext(browser, stage);
+    const editorPage = await editorContext.newPage();
+    await editorPage.goto(erpOrigin + '/');
+    const { bearer: editorBearer } = await erpLogin(editorPage, stage.sharedEditor, stage, { fresh: true });
+    await erpRequest(ownerContext, 'GET', '/api/organizations', 200, ownerBearer);
+    await erpRequest(editorContext, 'GET', '/api/organizations', 200, editorBearer);
+    await erpRequest(ownerContext, 'PUT', '/api/permissions', 200, ownerBearer, {
+      app: 'erp_core', doctype: 'ExpenseClaim', role: 'editor', allow_read: true, allow_create: true,
+      allow_update: true, allow_submit: false, allow_cancel: false, owner_only: true,
+    });
+    await erpRequest(ownerContext, 'POST', `${claimsPath}/${draft.id}/shares`, 200, ownerBearer, {
+      user_id: stage.sharedEditor.subject, enabled: true, expires_at: null, expected_revision: null,
+    });
+    await erpRequest(editorContext, 'GET', `${claimsPath}/${draft.id}`, 200, editorBearer);
+    const shared = await erpRequest(editorContext, 'GET', referencePath, 200, editorBearer);
+    assert.equal(shared.linked, null);
+    assert.equal(shared.can_attach, false);
+    assert.deepEqual(shared.project_options, []);
+    await erpRequest(editorContext, 'PUT', referencePath, 403, editorBearer, {
+      expected_expense_version: draft.version, reference: stage.mapped.reference,
+    });
+    await editorContext.close();
+    console.log('PASS: an editor with a read share cannot attach to a draft owned by someone else');
+  }
   await erpPage.getByRole('navigation', { name: 'Phân hệ và DocType' }).getByRole('button', { name: /Chi khảo sát GIS/ }).click();
   const claimPicker = erpPage.getByLabel(/Phiếu đề nghị thanh toán/);
   const projectPicker = erpPage.getByLabel(/Dự án GIS/);
@@ -230,8 +255,14 @@ try {
 
   const [back] = await Promise.all([ownerContext.waitForEvent('page'), openGis.click()]);
   await expect(back).toHaveURL(workspaceUrl);
-  await expect(back.getByRole('button', { name: 'Kết nối phần mềm', exact: true })).toBeVisible();
-  await gisProject(ownerContext, projectApiPath, 200);
+  await back.waitForLoadState('domcontentloaded');
+  const returnAccess = await back.evaluate(async path => {
+    const [profile, project] = await Promise.all([fetch('/api/v1/me'), fetch(path)]);
+    return { profile: profile.status, project: project.status, userId: profile.ok ? (await profile.json()).id : null };
+  }, projectApiPath);
+  assert.deepEqual(returnAccess, { profile: 200, project: 200, userId: stage.owner.userId });
+  await expect(back.getByRole('button', { name: 'Kết nối phần mềm', exact: true })).toBeVisible({ timeout: 20_000 });
+  console.log('PASS: the ERP return tab loaded the authorized GIS project and its own browser session');
 
   const outsideWorkspace = `/app/organizations/${gis.otherOrganization}/projects/${gis.otherProject}/map`;
   const outsiderPage = await gisLogin(foreignContext, stage.outsider, outsideWorkspace, stage);
@@ -263,6 +294,7 @@ try {
     const approvalPage = await approvalContext.newPage();
     await approvalPage.goto(erpOrigin + '/');
     const { bearer: approverBearer } = await erpLogin(approvalPage, stage.approver, stage, { fresh: true });
+    await erpRequest(approvalContext, 'GET', '/api/accounting/accounts?company=QA', 200, approverBearer);
     assert.equal((await erpRequest(approvalContext, 'GET', referencePath, 200, approverBearer)).can_attach, false);
     await erpRequest(approvalContext, 'PUT', referencePath, 403, approverBearer, {
       expected_expense_version: draft.version, reference: stage.mapped.reference,
@@ -305,7 +337,7 @@ try {
   console.log('PASS: withdrawing GIS membership blocked the same authenticated user on the ERP-to-GIS return trip');
 } catch (error) {
   let diagnostic = error instanceof Error ? error.message : String(error);
-  const identities = [stage?.owner, stage?.outsider, stage?.unassigned, stage?.unmappedRole, stage?.approver];
+  const identities = [stage?.owner, stage?.outsider, stage?.unassigned, stage?.unmappedRole, stage?.approver, stage?.sharedEditor];
   for (const secret of [...identities.map(identity => identity?.password), stage?.gisClientSecret].filter(Boolean)) {
     diagnostic = diagnostic.replaceAll(secret, '[redacted]');
   }
