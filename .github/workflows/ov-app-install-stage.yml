@@ -13,8 +13,7 @@ jobs:
         with:
           persist-credentials: false
       - run: npm install --prefix "$RUNNER_TEMP/ov-accept" --ignore-scripts --no-fund --no-audit playwright-core@1.56.1
-      - name: Validate Framework OIDC on staging before attaching service packages
+      - name: Validate real staging installation, SSO and independent shutdown
         env:
-          LOGIN_ONLY: '1'
           OV_INSTALL_FIXTURE: ${{ secrets.OV_INSTALL_FIXTURE_1212 }}
         run: node scripts/ov-install-stage.mjs
