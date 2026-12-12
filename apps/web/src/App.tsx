@@ -30,7 +30,7 @@ export function App() {
   return (
     <WorkbenchApp
       brandName="OpenVietERP"
-      brandSubtitle="ERP Suite · OpenViet-Framework v1.2.1"
+      brandSubtitle="ERP Suite · OpenViet-Framework 1.3.0"
       overviewTitle="OpenVietERP Workbench"
       overviewSubtitle="Bộ ứng dụng ERP doanh nghiệp (Kế toán & Sổ cái, Nhân sự HRM, Đề nghị thanh toán) xây dựng trên nền tảng OpenViet-Framework."
       extensions={ERP_EXTENSIONS}
