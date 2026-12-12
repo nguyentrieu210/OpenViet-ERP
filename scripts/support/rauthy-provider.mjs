@@ -9,7 +9,7 @@ export const rauthyIssuer = 'https://localhost:18443/auth/v1/';
 export const rauthyProviderKey = 'rauthy';
 export const rauthyScope = 'ovf_tenant';
 
-export async function startRauthyProvider({ directory, gisOrigin, erpOrigin, gisClientSecret, identities }) {
+export async function startRauthyProvider({ directory, gisOrigin, erpOrigin, gisClientSecret, identities, frameworkOrigin }) {
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Requires a disposable GitHub Actions runner');
   assert(/^[a-zA-Z0-9]{64}$/.test(gisClientSecret), 'Rauthy requires a 64-character confidential client secret');
   const bootstrap = join(directory, 'rauthy-bootstrap');
@@ -33,6 +33,16 @@ export async function startRauthyProvider({ directory, gisOrigin, erpOrigin, gis
   const writeJson = (name, content) => writeFile(join(bootstrap, `${name}.json`), JSON.stringify(content));
   await Promise.all([
     writeJson('clients', [
+      ...(frameworkOrigin ? [{
+        ...commonClient,
+        id: 'openviet-framework',
+        name: 'OpenViet Framework staging',
+        secret: null,
+        redirect_uris: [frameworkOrigin + '/auth/callback'],
+        allowed_origins: [frameworkOrigin],
+        scopes: [...browserScopes, rauthyScope],
+        default_scopes: [...browserScopes, rauthyScope],
+      }] : []),
       {
         ...commonClient,
         id: 'openvietgis',
