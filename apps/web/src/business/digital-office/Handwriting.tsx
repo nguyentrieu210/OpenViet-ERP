@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@arco-design/web-react';
 import SignaturePad from 'signature_pad';
+import { extractMask } from './inkMask';
 
 const width = 540;
 const height = 180;
@@ -14,21 +15,7 @@ function encode(canvas: HTMLCanvasElement, imported: boolean) {
   const ctx = small.getContext('2d')!;
   ctx.drawImage(canvas, 0, 0, width, height);
   const pixels = ctx.getImageData(0, 0, width, height);
-  const data = pixels.data;
-  let mask = '';
-  let count = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    if (imported) {
-      const light = Math.min(data[i], data[i + 1], data[i + 2]);
-      const opacity = Math.min(1, Math.max(0, (230 - light) / 185));
-      data[i + 3] = Math.round(data[i + 3] * opacity);
-      data[i] = 23;
-      data[i + 1] = 65;
-      data[i + 2] = 155;
-    }
-    if (data[i + 3] >= 64) count++;
-    mask += String.fromCharCode(data[i + 3]);
-  }
+  const mask = extractMask(pixels.data, imported);
   if (imported) {
     ctx.putImageData(pixels, 0, 0);
     const view = canvas.getContext('2d')!;
@@ -38,7 +25,7 @@ function encode(canvas: HTMLCanvasElement, imported: boolean) {
     view.drawImage(small, 0, 0, canvas.width, canvas.height);
     view.restore();
   }
-  return count >= 90 && count <= width * height / 2 ? btoa(mask) : '';
+  return mask;
 }
 
 export function Handwriting({ onChange, busy }: { onChange: (value: string) => void; busy: boolean }) {

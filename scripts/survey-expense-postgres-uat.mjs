@@ -57,6 +57,9 @@ assert.deepEqual(projectCatalog.projects, [{
   open_url: `https://gis.example.org/app/organizations/${organization}/projects/${project}/map`,
   longitude: 106, latitude: 10,
 }]);
+assert.deepEqual(projectCatalog.overview.markers, [{ project_id: project, x: 280, y: 128 }]);
+assert.equal(projectCatalog.overview.meridians[2].degrees, 106);
+assert.equal(projectCatalog.overview.parallels[2].degrees, 10);
 await deliver(assigned, 401, { keyOverride: 'different-direction-key' });
 await deliver(assigned, 401, { skew: -301 });
 await deliver({ ...assigned, source_tenant_id: randomUUID() }, 403);

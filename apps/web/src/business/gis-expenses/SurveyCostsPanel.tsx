@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useWorkbench } from '@openviet-framework/workbench';
 import { Alert, Button } from '@arco-design/web-react';
 import './survey-costs.css';
@@ -10,6 +10,15 @@ type Project = {
 type Report = {
   project_id: string; company_code: string; currency: string; posted_claims: number;
   expense_debit: string; expense_credit: string; actual_cost_vnd: string;
+};
+type Tick = { pixel: number; degrees: number };
+type Catalog = {
+  projects: Project[];
+  overview: {
+    markers: { project_id: string; x: number; y: number }[];
+    meridians: Tick[];
+    parallels: Tick[];
+  } | null;
 };
 type Point = Project & { longitude: number; latitude: number };
 const fmt = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 });
@@ -31,40 +40,34 @@ function destination(p: Project) {
 }
 
 // A georeferenced overview, without sending coordinates to an external tile service.
-function CostMap({ projects, selected, select }: {
-  projects: Project[]; selected: Project; select: (id: string) => void;
+function CostMap({ catalog, selected, select }: {
+  catalog: Catalog; selected: Project; select: (id: string) => void;
 }) {
-  const points = projects.filter(mapped);
-  if (!points.length) return <p className="sc-empty">Chưa có tâm dự án được phép hiển thị. Báo cáo vẫn dùng được.</p>;
-  const bounds = points.reduce((b,p) => ({
-    west: Math.min(b.west,p.longitude), east: Math.max(b.east,p.longitude),
-    south: Math.min(b.south,p.latitude), north: Math.max(b.north,p.latitude),
-  }), {west:180,east:-180,south:90,north:-90});
-  const lon = (bounds.west+bounds.east)/2, lat = (bounds.north+bounds.south)/2;
-  const cosine = Math.max(.001,Math.cos(lat*Math.PI/180));
-  const scale = Math.min(420 / Math.max(.008,(bounds.east-bounds.west)*cosine),
-    180 / Math.max(.005,bounds.north-bounds.south));
-  const ordered = [...points].sort((a,b) => Number(a === selected) - Number(b === selected));
+  const { projects, overview } = catalog;
+  if (overview === undefined) return <p className="sc-empty">Máy chủ chưa hỗ trợ bản đồ chi phí. Báo cáo vẫn dùng được.</p>;
+  if (!overview) return <p className="sc-empty">Chưa có tâm dự án được phép hiển thị. Báo cáo vẫn dùng được.</p>;
+  const markers = new Map(overview.markers.map(m => [m.project_id, m]));
+  const ordered = projects.filter(p => mapped(p) && markers.has(p.project_id))
+    .sort((a,b) => Number(a === selected) - Number(b === selected));
   const coord = (n:number) => n.toLocaleString('vi-VN',{minimumFractionDigits:4, maximumFractionDigits:5})+'°';
   return <figure className="sc-map" aria-label="Bản đồ tâm dự án">
     <svg viewBox="0 0 560 280" aria-label="Kinh độ và vĩ độ WGS 84" role="group">
-      {[90,185,280,375,470].map(x => {
-        const at = lon+(x-280)/(scale*cosine);
+      {overview.meridians.map(({pixel: x, degrees: at}) => {
         return <g key={x}><path d={'M'+x+' 18v220'} />
           {Math.abs(at)<=180 && <text x={x} y={262} textAnchor="middle">{coord(at)}</text>}</g>;
       })}
-      {[36,82,128,174,220].map(y => {
-        const at = lat+(128-y)/scale;
+      {overview.parallels.map(({pixel: y, degrees: at}) => {
         return <g key={y}><path d={'M70 '+y+'h448'} />
           {Math.abs(at)<=90 && <text x={64} y={y+4} textAnchor="end">{coord(at)}</text>}</g>;
       })}
       <text x={530} y={28}>B</text><path className="sc-north" d="M534 32l-6 20 6-4 6 4Z"/>
       {ordered.map(p => {
+        const { x, y } = markers.get(p.project_id)!;
         const active=p.project_id===selected.project_id;
         return <g key={p.project_id} role="button" aria-label={p.label} tabIndex={0}
           aria-pressed={active} onClick={()=>select(p.project_id)}
           onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(p.project_id);}}}
-          transform={'translate('+(280+(p.longitude-lon)*scale*cosine)+' '+(128-(p.latitude-lat)*scale)+')'}>
+          transform={'translate('+x+' '+y+')'}>
           <title>{p.label}</title><circle r={active?16:12} className="sc-halo"/>
           <circle r={active?8:6} className="sc-dot"/>
         </g>;
@@ -141,7 +144,8 @@ function Costs({ token }: {token:string}) {
   const [company,setCompany]=useState('OVF-VN');
   const [draft,setDraft]=useState(company);
   const [revision,refresh]=useState(0);
-  const [projects,setProjects]=useState<Project[]|null>(null);
+  const [catalog,setCatalog]=useState<Catalog|null>(null);
+  const projects=catalog?.projects;
   const [id,select]=useState('');
   const [report,setReport]=useState<Report|null>(null);
   const [fault,fail]=useState('');
@@ -149,11 +153,11 @@ function Costs({ token }: {token:string}) {
   const selected=projects?.find(p=>p.project_id===id);
   useEffect(()=>{
     const ctrl=new AbortController();
-    setProjects(null);setReport(null);fail('');
-    get<{projects:Project[]}>(token,'projects?'+query,ctrl.signal).then(data=>{
+    setCatalog(null);setReport(null);fail('');
+    get<Catalog>(token,'projects?'+query,ctrl.signal).then(data=>{
       if(ctrl.signal.aborted) return;
       if(!Array.isArray(data.projects)) throw new Error('Danh mục dự án chưa hợp lệ.');
-      setProjects(data.projects);
+      setCatalog(data);
       select(current=>data.projects.some(p=>p.project_id===current)?current:data.projects[0]?.project_id??'');
     }).catch(e=>{if(!ctrl.signal.aborted)fail(e.message);});
     return ()=>ctrl.abort();
@@ -168,7 +172,7 @@ function Costs({ token }: {token:string}) {
         ||!Number.isSafeInteger(r.posted_claims)||r.posted_claims<0) throw new Error('Báo cáo không khớp dự án và công ty.');
       [r.actual_cost_vnd,r.expense_debit,r.expense_credit].forEach(vnd);
       setReport(r);
-    }).catch(e=>{if(!ctrl.signal.aborted){setReport(null);setProjects(null);fail(e.message);}});
+    }).catch(e=>{if(!ctrl.signal.aborted){setReport(null);setCatalog(null);fail(e.message);}});
     return ()=>ctrl.abort();
   },[selected,token,query,company]);
   const active=report&&report.project_id===id&&report.company_code===company?report:null;
@@ -177,7 +181,7 @@ function Costs({ token }: {token:string}) {
     <form className="sc-controls" onSubmit={e=>{
       e.preventDefault();
       if(!draft.trim())return;
-      setProjects(null);setReport(null);setCompany(draft.trim());refresh(n=>n+1);
+      setCatalog(null);setReport(null);setCompany(draft.trim());refresh(n=>n+1);
     }}>
       <label>Mã công ty<input required value={draft} maxLength={64} onChange={e=>setDraft(e.currentTarget.value)}/></label>
       <Button htmlType="submit" type="primary">Xem báo cáo</Button>
@@ -188,8 +192,8 @@ function Costs({ token }: {token:string}) {
     {fault && <Alert type="error" content={fault}/>}
     {projects?.length===0 && <p className="sc-empty">Không có dự án được cấp quyền cho công ty này.</p>}
     {!fault&&!active&&projects?.length!==0&&<p role="status">Đang tải dữ liệu…</p>}
-    {selected&&projects&&active&&<div className="sc-grid">
-      <CostMap projects={projects} selected={selected} select={select}/>
+    {selected&&catalog&&active&&<div className="sc-grid">
+      <CostMap catalog={catalog} selected={selected} select={select}/>
       <div className="sc-totals" aria-live="polite">
         <p>Chi phí thực tế · {active.company_code}</p>
         <strong data-testid="survey-actual">{vnd(active.actual_cost_vnd)}</strong>
@@ -202,7 +206,7 @@ function Costs({ token }: {token:string}) {
         {href&&<a href={href} target="_blank" rel="noopener noreferrer">Mở dự án trên GIS ↗</a>}
       </div>
     </div>}
-    {selected&&active&&<Claims key={company+id} token={token} projectId={id} company={company} changed={()=>{setProjects(null);setReport(null);refresh(n=>n+1);}}/>}
+    {selected&&active&&<Claims key={company+id} token={token} projectId={id} company={company} changed={()=>{setCatalog(null);setReport(null);refresh(n=>n+1);}}/>}
   </section>;
 }
 
