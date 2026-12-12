@@ -1,6 +1,7 @@
 // GitHub-only disposable integration stage. Never read production credentials.
+import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -163,14 +164,14 @@ const pgPwd=secret();
 let postgres=false;
 function sql(statement){
   return command('docker',['exec','-i',pgName,'psql','-U','postgres','-d','postgres','-XqAt','-v','ON_ERROR_STOP=1'],
-    {input:statement}).toString().trim();
+    {input:statement,stdio:['pipe','pipe','pipe']}).toString().trim();
 }
 async function postgres17(){
   console.log('Starting separate PostgreSQL 17 databases');
   command('docker',['run','--detach','--name',pgName,'--publish','127.0.0.1:44172:5432',
     '-e','POSTGRES_PASSWORD','postgres:17'],{env:{...process.env,POSTGRES_PASSWORD:secret()}});
   postgres=true;
-  await poll(()=>{try{return sql('select 1')==='1';}catch{return false;}},'PostgreSQL readiness');
+  await poll(()=>{try{command('docker',['exec',pgName,'pg_isready','-h','127.0.0.1','-U','postgres']);return sql('select 1')==='1';}catch{return false;}},'PostgreSQL readiness');
   for(const name of ['erp','hub']){
     sql('CREATE ROLE ovp_'+name+' LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD \''+pgPwd+'\';\nCREATE DATABASE pilot_'+name+' OWNER ovp_'+name+';');
   }
@@ -242,11 +243,11 @@ function scheduleRelay(){
   writeFileSync(relayVars.OVG_GIS_RELAY_PASSWORD_FILE,dbKey);
   writeFileSync(join(scratch,'signing-key'),inboundKey+'\n');
   command('bash',['tests/house-numbering/ecosystem-gis-relay-enroll.sh',witnessPath],{cwd:gis,env:relayVars});
-  const dispatch=()=>{
+  const dispatch=async()=>{
     if(running||deliveryError)return;
     running=true;
     try{
-      const r=command(join(gis,'target/debug/ovg-ops'),['survey-assignment-relay'],{cwd:gis,env:{
+      const {stdout:r}=await promisify(execFile)(join(gis,'target/debug/ovg-ops'),['survey-assignment-relay'],{cwd:gis,env:{
         PATH:process.env.PATH,OPENVIETGIS_ENVIRONMENT:'qa',OVG_SURVEY_RELAY_COMPLETION_CANDIDATE:'1',
         OVG_SURVEY_RELAY_BINDING:'gis-ci',OVG_SURVEY_RELAY_FRAMEWORK_ORIGIN:frameworkOrigin,
         OVG_SURVEY_RELAY_SIGNING_KEY_FILE:join(scratch,'signing-key'),OVG_SURVEY_RELAY_CA_FILE:join(scratch,'ca.crt'),
@@ -254,7 +255,7 @@ function scheduleRelay(){
       }});
       const receipt=JSON.parse(r);
       if(receipt.received)console.log('Forwarded GIS events',receipt.received);
-    }catch{deliveryError=Error('GIS relay failed');}
+    }catch(e){deliveryError=Error('GIS relay failed '+(e.code||e.name));}
     finally{running=false;}
   };
   workerTimer=setInterval(dispatch,1250);

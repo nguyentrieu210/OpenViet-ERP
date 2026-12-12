@@ -23,7 +23,7 @@ jobs:
       OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
       OVG_HN_TEST_ADMIN_URL: postgres://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
       GIS_REV: '5a0b78d0e55af74ed8050ff506d7188354b0b00d'
-      FRAMEWORK_REV: 'a8fe2f8b764afdedec3fdce8ae4cff57f30e6737'
+      FRAMEWORK_REV: '932fc828493fa986e21956e698eff243759584a9'
     steps:
       - uses: actions/checkout@v4
         with:
