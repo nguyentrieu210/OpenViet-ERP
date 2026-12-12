@@ -167,7 +167,20 @@ try {
   await expect(sessionDialog.getByText('staging-admin', { exact: true })).toBeVisible();
   await sessionDialog.getByRole('button', { name: 'Đóng (Esc)', exact: true }).click();
   await expect(erpBanner.getByRole('button', { name: 'staging-admin (admin)', exact: true })).toBeVisible();
-  await erpPage.getByRole('navigation', { name: 'Phân hệ và DocType' }).getByRole('button', { name: /Chi khảo sát GIS/ }).click();
+  const modules = erpPage.getByRole('navigation', { name: 'Phân hệ và DocType' });
+  const accounting = modules.getByRole('button', { name: 'Kế toán & Sổ cái', exact: true });
+  const gisExpense = modules.getByRole('button', { name: 'Chi khảo sát GIS', exact: true });
+  await accounting.click();
+  await erpPage.getByRole('tab', { name: /Bút toán nhật ký/ }).click();
+  const memo = erpPage.getByPlaceholder('Diễn giải bút toán...');
+  await memo.fill('Đối chiếu chi phí khảo sát');
+  await gisExpense.click();
+  await expect(erpPage.getByRole('tab', { name: /Liên kết dự án/ })).toBeVisible();
+  await expect(memo).toBeHidden();
+  await accounting.click();
+  await expect(memo).toHaveValue('Đối chiếu chi phí khảo sát');
+  await gisExpense.click();
+  await expect(erpPage.getByRole('banner')).toHaveCount(1);
   const claimPicker = erpPage.getByLabel(/Phiếu đề nghị thanh toán/);
   const projectPicker = erpPage.getByLabel(/Dự án GIS/);
   await expect(claimPicker).toHaveValue('');
@@ -201,6 +214,37 @@ try {
   assert.equal(current.workflow_state, 'draft');
   assert.deepEqual(writes, [{ path: linkPath, method: 'PUT' }]);
   console.log('PASS: compiled GIS handoff, ERP staging selection/cancel/confirm, PostgreSQL persistence');
+  // Exercise the real ERP file route with an unsaved child row and no provider key.
+  await modules.getByRole('button', { name: 'Đề nghị thanh toán', exact: true }).first().click();
+  const button = name => erpPage.getByRole('button', { name, exact: true });
+  await button('+ Tạo mới').first().click();
+  await button('+ Thêm dòng').click();
+  await erpPage.locator('.child-table input[name=description]').first().fill('Chi phí khảo sát');
+  await button('Trợ lý bảng').click();
+  const assistant = erpPage.getByRole('region', { name: 'Trợ lý bảng' });
+  const command = assistant.getByLabel('Lệnh trên vùng chọn');
+  await command.fill('tạo file Excel');
+  await command.press('Enter');
+  await expect(assistant.getByRole('list', { name: 'Nội dung vùng chọn' })).toContainText('Chi phí khảo sát');
+  await assistant.getByRole('button', { name: 'Hủy', exact: true }).click();
+  assert.deepEqual(writes, [{ path: linkPath, method: 'PUT' }]);
+  await command.press('Enter');
+  const [result] = await Promise.all([
+    erpPage.waitForResponse(r => new URL(r.url()).pathname === '/api/ai/artifacts' && r.request().method() === 'POST'),
+    button('Tạo Excel').click(),
+  ]);
+  assert.equal(result.status(), 200);
+  const [download] = await Promise.all([
+    erpPage.waitForEvent('download'),
+    assistant.getByRole('link', { name: 'Tải xuống' }).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), 'openviet.xlsx');
+  const workbook = await readFile(await download.path());
+  assert.equal(workbook.subarray(0, 2).toString(), 'PK');
+  await button('Đóng tệp').click();
+  await expect(assistant.getByRole('link', { name: 'Tải xuống' })).toHaveCount(0);
+  assert.deepEqual(writes, [{ path: linkPath, method: 'PUT' }, { path: '/api/ai/artifacts', method: 'POST' }]);
+  console.log('PASS: cancelled export sent nothing, confirmed XLSX downloaded without saving the draft');
 } finally {
   await browser?.close();
   for (const server of [gisServer?.httpServer, erpServer]) {
