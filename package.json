@@ -3,8 +3,9 @@
   "private": true,
   "packageManager": "pnpm@12.21.0",
   "scripts": {
-    "dev": "corepack pnpm --filter @openviet-erp/web dev",
-    "build": "corepack pnpm --filter @openviet-erp/web build",
-    "typecheck": "corepack pnpm --filter @openviet-erp/web typecheck"
-  }
+    "dev": "node scripts/framework-web.mjs dev",
+    "build": "node scripts/framework-web.mjs build",
+    "typecheck": "node scripts/framework-web.mjs typecheck"
+  },
+  "frameworkWeb": "d3d497c3f5fe1ddc74f095aa92ca3dcbe38d5c2e"
 }

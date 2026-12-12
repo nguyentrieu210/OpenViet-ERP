@@ -3,6 +3,7 @@
 target
 node_modules
 apps/web/dist
+.local-runtime
 .env
 deploy/prod/.env
 *.log

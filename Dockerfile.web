@@ -7,15 +7,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && corepack enable
 
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY patches ./patches
-COPY apps/web/package.json ./apps/web/package.json
+COPY package.json pnpm-lock.yaml ./
+COPY scripts/framework-web.mjs ./scripts/framework-web.mjs
 
-RUN corepack pnpm install --frozen-lockfile
-
-COPY apps/web ./apps/web
-
-RUN corepack pnpm build
+RUN corepack pnpm install --frozen-lockfile && corepack pnpm build
 
 FROM caddy:2-alpine AS runtime
 

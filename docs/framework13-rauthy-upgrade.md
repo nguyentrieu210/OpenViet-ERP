@@ -1,6 +1,6 @@
 # Nâng cấp ERP lên Framework 1.3 và cấu hình Rauthy
 
-ERP ghim bốn crate Rust và Workbench vào commit Framework `cb50ef8745475aa9a34abe6dce0a13ab41550f31`, có phiên bản workspace 1.3.0. Giữ cùng một commit khi cập nhật các dependency. GitHub Actions kiểm tra Workbench bằng lockfile ghim SHA và checksum của tarball, đồng thời dựng API Rust từ chính commit đó. Quy trình này không yêu cầu tạo tag Framework mới.
+ERP ghim bốn crate Rust trong `Cargo.toml`. Mã giao diện được chọn bằng `frameworkWeb` trong `package.json`. Kiểm tra cả hai phiên bản cùng nhau khi nâng cấp. Xem [hướng dẫn ứng dụng](business-apps.md).
 
 ## Cấu hình Rauthy 0.38.0
 
