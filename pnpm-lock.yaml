@@ -198,6 +198,9 @@ importers:
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+      signature_pad:
+        specifier: 5.1.9
+        version: 5.1.9
     devDependencies:
       '@types/react':
         specifier: ^19.3.0
@@ -709,6 +712,9 @@ packages:
   shallowequal@1.1.0:
     resolution: {integrity: sha512-y0m1JoUZSlPAjXVtPPW70aZWfIL/dSP7AFkRnniLCrK/8MDKog3TySTBmckD+RObVxH0v4Tox67+F14PdED2oQ==}
 
+  signature_pad@5.1.9:
+    resolution: {integrity: sha512-APnSztiw0vu8QHIErCv6+8GcqZHImLaq4nnQSvPaUaN8KjevB78OqnQMI0qTpO61JwsDJiungHsSNEY5P+fI+w==}
+
   simple-swizzle@0.2.4:
     resolution: {integrity: sha512-nAu1WFPQSMNr2Zn9PGSZK9AGn4t/y97lEm+MXTtUDwfP0ksAIX4nO+6ruD9Jwut4C49SB1Ws+fbXsm/yScWOHw==}
 
@@ -1188,6 +1194,8 @@ snapshots:
       compute-scroll-into-view: 1.0.20
 
   shallowequal@1.1.0: {}
+
+  signature_pad@5.1.9: {}
 
   simple-swizzle@0.2.4:
     dependencies:

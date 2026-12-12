@@ -14,7 +14,8 @@
     "dockview": "8.11.0",
     "dockview-react": "8.11.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "signature_pad": "5.1.9"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

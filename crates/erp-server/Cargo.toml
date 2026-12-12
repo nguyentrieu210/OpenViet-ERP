@@ -17,6 +17,8 @@ hex = "0.4"
 hmac = "0.12"
 sha2 = "0.10"
 ring = "0.17.14"
+base64 = "0.22"
+lopdf = { version = "0.31", default-features = false, features = ["pom_parser"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 chrono = { version = "0.4", default-features = false, features = ["serde"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "migrate", "macros"] }

@@ -1,12 +1,14 @@
-# Ký nội bộ trong Văn phòng số
+# Ký tay nội bộ trong Văn phòng số
 
 ## Ký một văn bản đi
 
 1. Người lập mở **Văn phòng số → Văn bản đi**, lưu văn bản và chọn **Trình duyệt**.
-2. Người khác có quyền duyệt chọn **Phê duyệt**. Chính tài khoản này mở bản đã duyệt, chọn **Ký nội bộ**, đọc bản xem trước rồi chọn **Xác nhận ký nội bộ**. Tài khoản phải còn vai trò `approver` hoặc `admin` và đủ quyền đọc, in nội dung. Người lập không thể tự ký.
-3. ERP thêm tài khoản và giờ UTC vào chân trang, tạo PDF rồi ký bằng khóa của tổ chức. Mỗi phiên bản chỉ có một bản ký. Gửi lại yêu cầu sẽ nhận lại bản đã lưu. Trạng thái nghiệp vụ vẫn là **Đã duyệt**.
+2. Người khác có quyền duyệt chọn **Phê duyệt**. Chính tài khoản này mở bản đã duyệt, chọn **Ký nội bộ** và đọc bản xem trước. Tài khoản phải còn vai trò `approver` hoặc `admin` và đủ quyền đọc, in nội dung. Người lập không thể tự ký.
+3. Dùng chuột, bút hoặc ngón tay để ký vào khung **Ký tay**. Dùng **Hoàn tác** để bỏ nét cuối hoặc **Xóa ký lại** để bắt đầu lại. Nếu đã có bản ký tay trên giấy, chọn **Chọn ảnh chữ ký** và mở PNG hoặc JPG tối đa 4 MB. Nên cắt sát chữ ký và dùng nền trắng hoặc trong suốt. Xem lại nét mực xanh trong khung rồi chọn **Xác nhận ký nội bộ**. ERP chèn nét ký ở chân trang cuối của PDF, ghi tài khoản và giờ UTC, rồi ký bằng khóa tổ chức. Mỗi phiên bản chỉ có một bản ký. Gửi lại yêu cầu sẽ nhận lại bản đã lưu. Trạng thái nghiệp vụ vẫn là **Đã duyệt**.
 4. Mở **Đã ký nội bộ** để **Tải PDF đã ký** và **Tải chữ ký rời** (JSON). Lưu cả hai tệp cùng nhau. Chữ ký Ed25519 nằm trong JSON. PDF không chứa chữ ký PAdES hay chứng thư cá nhân.
 5. Để kiểm tra, dùng **Đối chiếu PDF trên máy** với tệp tối đa 8 MiB. Trình duyệt tính SHA-256 tại chỗ rồi đối chiếu với bản ký đã được máy chủ xác minh. Tệp được chọn không gửi lên máy chủ. Dùng HTTPS hoặc localhost.
+
+Trình duyệt dùng [Signature Pad](https://github.com/szimek/signature_pad) để thu nét ký và chuyển nét vẽ hoặc ảnh thành vùng mực 540 × 180 điểm trước khi gửi. Máy chủ nhận vùng mực khi xác nhận. ERP không lưu tệp ảnh gốc hay tạo kho mẫu chữ ký dùng lại. Người có PDF có thể sao chép hình chữ ký, vì vậy chỉ chia sẻ với người được phép xem. Hệ thống ghi nhận tài khoản xác nhận và tính toàn vẹn của tài liệu, không giám định người viết.
 
 Máy chủ chỉ cho phép tra cứu bản ký của phiên bản hiện hành đã duyệt. Sau khi hủy văn bản, bản ký vẫn lưu trong cơ sở dữ liệu và API từ chối phiên bản cũ. Bản đã tải có thể kiểm tra ngoại tuyến nhưng kết quả đó không cho biết văn bản đã bị hủy hay chưa. ERP không tự gửi bản ký cho nơi nhận.
 
@@ -52,4 +54,4 @@ Máy chủ dùng HMAC-SHA256 để tách khóa theo mã tổ chức và [ring](h
 
 ## Kiểm thử cục bộ
 
-Sau khi dựng API debug và Web, với Playwright và trình duyệt Chromium có sẵn, chạy `node scripts/test-erp-apps-local.mjs --signing`. Bài kiểm thử dùng hai tài khoản tạm, tải PDF và chữ ký rời, kiểm tra bằng Node.js và thử sai khóa, sai tệp, sửa nội dung, tải lại trang.
+Sau khi dựng API debug và Web, với Playwright và trình duyệt Chromium có sẵn, chạy `node scripts/test-erp-apps-local.mjs --signing`. Thêm `--image` để xác nhận bằng ảnh hoặc `--multipage` để thử tài liệu nhiều trang trong khung nhìn hẹp. Bài kiểm thử dùng hai tài khoản tạm, tải PDF và chữ ký rời, kiểm tra bằng Node.js và thử sai khóa, sai tệp, sửa nội dung, tải lại trang.

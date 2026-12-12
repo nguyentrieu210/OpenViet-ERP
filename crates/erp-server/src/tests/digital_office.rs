@@ -176,7 +176,28 @@ async fn digital_office_isolates_drafts_and_requires_another_authorized_approver
     .await;
     assert_eq!(prepared["snapshot"].as_str().unwrap().len(), 64);
     assert!(prepared["proof"].is_null());
-    let confirm = json!({"snapshot":prepared["snapshot"]});
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let mut pixels = vec![0u8; 540 * 180];
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        if (i / 540).abs_diff(i % 540 / 3) < 3 {
+            *pixel = 255;
+        }
+    }
+    let confirm = json!({"snapshot":prepared["snapshot"],"ink":STANDARD.encode(pixels)});
+    for bad in [
+        "malformed".to_string(),
+        STANDARD.encode(vec![0u8; 540 * 180]),
+    ] {
+        document_request(
+            &app,
+            &reviewer,
+            Method::POST,
+            &source,
+            json!({"snapshot":prepared["snapshot"], "ink":bad}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    }
     for (token, status) in [
         (&viewer, StatusCode::FORBIDDEN),
         (&author, StatusCode::FORBIDDEN),
@@ -189,7 +210,7 @@ async fn digital_office_isolates_drafts_and_requires_another_authorized_approver
         &reviewer,
         Method::POST,
         &source,
-        json!({"snapshot":"stale"}),
+        json!({"snapshot":"stale","ink":confirm["ink"]}),
         StatusCode::CONFLICT,
     )
     .await;

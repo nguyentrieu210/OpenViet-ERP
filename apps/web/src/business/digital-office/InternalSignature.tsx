@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Button } from '@arco-design/web-react';
 import { useWorkbench, type DocumentRecord } from '@openviet-framework/workbench';
 import './signature.css';
+import { Handwriting } from './Handwriting';
 
 interface Receipt {
   snapshot: string;
@@ -41,6 +42,7 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
   const [error, setError] = useState('');
   const [comparison, setComparison] = useState('');
   const [preview, setPreview] = useState('');
+  const [ink, setInk] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const root = '/api/erp/digital-office/outgoing/' + record.id + '/versions/' + record.version;
   const filename = 'Van-ban-di-' + record.id + '-v' + record.version;
@@ -65,6 +67,7 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
     const controller = new AbortController();
     setError('');
     setComparison('');
+    setInk('');
     setPreview('');
     setReceipt(undefined);
     void request(root + '/signing-source', undefined, controller.signal)
@@ -104,14 +107,15 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
   }, [open, receipt, root, token]);
 
   async function confirm() {
-    if (!receipt?.can_sign || !preview || proof || busy) return;
+    if (!receipt?.can_sign || !preview || !ink || proof || busy) return;
     setBusy(true);
     setError('');
     try {
-      const response = await request(root + '/signing-source', { snapshot: receipt.snapshot });
+      const response = await request(root + '/signing-source', { snapshot: receipt.snapshot, ink });
       const signed: Receipt = await response.json();
       if (!signed.proof || signed.snapshot !== receipt.snapshot) throw Error('Cần kiểm tra lại hồ sơ.');
       setPreview('');
+      setInk('');
       setReceipt(signed);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể ký. Mở lại hồ sơ để kiểm tra.');
@@ -136,16 +140,16 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
     }}>
       {proof ? 'Đã ký nội bộ' : receipt?.can_sign ? 'Ký nội bộ' : 'Chữ ký nội bộ'}
     </Button>
-    {open && createPortal(<dialog ref={dialog} className="office-sign" aria-label="Chữ ký nội bộ"
+    {open && createPortal(<dialog ref={dialog} className={receipt?.can_sign && !proof ? 'office-sign with-ink' : 'office-sign'} aria-label="Chữ ký nội bộ"
       onCancel={event => { event.preventDefault(); if (!busy) setOpen(false); }}>
-      <header><h2>{proof ? 'Đã ký nội bộ' : 'Chữ ký nội bộ'}</h2>
+      <header><h2>{proof ? 'Đã ký nội bộ' : 'Ký tay văn bản đi'}</h2>
         <Button disabled={busy} onClick={() => setOpen(false)}>Đóng</Button></header>
       <section>
         <strong>{String(record.data.document_no)} · {String(record.data.subject)}</strong>
         <p>Phiên bản {record.version} · Người duyệt {record.updated_by}</p>
         {error && <p role="alert">{error}</p>}
         {proof ? <>
-          <p role="status">Đã xác minh chữ ký Ed25519 của tổ chức · {new Date(proof.signed_at).toLocaleString('vi-VN')}</p>
+          <p role="status">Đã xác minh bản ký · {new Date(proof.signed_at).toLocaleString('vi-VN')}</p>
           <p className="office-hash">SHA-256 · {proof.pdf_sha256}</p>
           <label>Đối chiếu PDF trên máy <input type="file" accept="application/pdf" onChange={event => {
             const file = event.target.files?.[0];
@@ -153,10 +157,16 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
             event.target.value = '';
           }} /></label>
           {comparison && <p role="status">{comparison}</p>}
-        </> : receipt && <p>{receipt.can_sign
-          ? 'Kiểm tra bản xem trước. Khi xác nhận, ERP sẽ thêm tên tài khoản và giờ ký vào chân trang rồi ký bằng khóa của tổ chức.'
-          : 'Chưa ký. Chỉ tài khoản đã duyệt văn bản và còn quyền duyệt mới có thể ký.'}</p>}
-        {preview && <iframe src={preview} title="Bản PDF văn bản đi" />}
+        </> : receipt && !receipt.can_sign && <p>Chưa ký. Chỉ tài khoản đã duyệt văn bản và còn quyền duyệt mới có thể ký.</p>}
+        <div className="office-sign-content">
+          {preview ? <iframe src={preview + '#toolbar=0&view=Fit'} title="Bản PDF văn bản đi" /> :
+            !error && <p>Đang mở văn bản…</p>}
+          {receipt?.can_sign && !proof && <div>
+            <p>Ký bằng chuột, bút hoặc ngón tay trong khung dưới đây.</p>
+            <Handwriting onChange={setInk} busy={busy} />
+            <p>Khi xác nhận, nét ký của bạn sẽ hiện ở cuối trang cuối cùng của PDF. ERP lưu bản ký cùng tài khoản và thời gian ký.</p>
+          </div>}
+        </div>
       </section>
       <footer>
         {preview && <a href={preview} download={filename + (proof ? '-ky-noi-bo.pdf' : '-xem-truoc.pdf')}>
@@ -164,7 +174,7 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
         {proof && <Button onClick={() => save(new Blob([JSON.stringify(receipt, null, 2)],
           { type: 'application/json' }), filename + '.json')}>Tải chữ ký rời</Button>}
         {receipt?.can_sign && !proof && <Button type="primary" loading={busy}
-          disabled={!preview || Boolean(error)} onClick={() => void confirm()}>Xác nhận ký nội bộ</Button>}
+          disabled={!preview || !ink || Boolean(error)} onClick={() => void confirm()}>Xác nhận ký nội bộ</Button>}
       </footer>
     </dialog>, document.body)}
   </>;
