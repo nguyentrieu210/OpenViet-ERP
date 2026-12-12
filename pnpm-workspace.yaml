@@ -1,7 +1,0 @@
-packages:
-  - apps/*
-  - packages/*
-allowBuilds:
-  esbuild: true
-patchedDependencies:
-  '@openviet-framework/workbench@1.3.0': patches/@openviet-framework__workbench@1.3.0.patch
