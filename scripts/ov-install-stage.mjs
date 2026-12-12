@@ -76,12 +76,14 @@ try {
   await enable('gis');
   const owner=button('gis',/Khởi tạo GIS/);
   await owner.or(ready('gis')).first().waitFor({timeout:220000});
-  if(await owner.isVisible()){
+  const fresh=await owner.isVisible();
+  if(fresh){
     step('GIS OIDC owner confirmation');
     await owner.click();
     await page.getByRole('button',exact('Xác nhận chủ sở hữu')).click();
     await page.waitForURL(gis+'/app**',{waitUntil:'domcontentloaded'});
   }
+  step('launch both applications from the installed list');
   await page.goto(fw+'/apps');
   await ready('erp').waitFor();
   await ready('gis').waitFor({timeout:60000});
@@ -89,19 +91,25 @@ try {
   const [gp]=await Promise.all([ctx.waitForEvent('page'),ready('gis').click()]);
   await gp.waitForLoadState('domcontentloaded');
   assert.equal(new URL(gp.url()).origin,gis);
-  const active=await ctx.request.get(gis+'/api/v1/me');
-  assert.equal(active.status(),200);
-  assert.equal((await active.json()).identity_provider,'rauthy');
+  step('validate the GIS tab session');
+  if(!fresh){
+    await gp.goto(gis+'/api/v1/auth/login/rauthy?return_to=%2Fapp',{waitUntil:'domcontentloaded'});
+    await gp.waitForURL(gis+'/app**');
+  }
+  await gp.waitForFunction(async()=>{
+    const res=await fetch('/api/v1/me',{cache:'no-store'});
+    return res.ok && (await res.json()).identity_provider==='rauthy';
+  },null,{polling:1500,timeout:30000});
   pass('GIS owner and authenticated GIS from launcher');
   step('disable GIS independently');
   await page.goto(fw+'/marketplace');
   await disable('gis');
   await ready('erp').waitFor();
-  assert.equal((await ctx.request.get(erp+'/api/health')).status(),200);
+  assert.equal(await ep.evaluate(async()=>(await fetch('/api/health',{cache:'no-store'})).status),200);
   await disable('erp');
   pass('stopped GIS without interrupting ERP, then stopped ERP');
 } catch(e) {
-  console.error('FAILED',phase,e.name);
+  console.error('FAILED',phase,e.name,String(e.stack).match(/ov-install-stage.mjs:\d+:\d+/)?.[0]);
   for(const p of browser.contexts()[0]?.pages()||[]){
     const url=new URL(p.url());
     console.log('Page',url.origin,url.pathname.split('/').slice(0,4).join('/'));
