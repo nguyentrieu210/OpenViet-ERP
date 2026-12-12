@@ -67,7 +67,8 @@ jobs:
       - name: Build the GIS test service, relay and migration runner
         working-directory: .stage/gis
         run: |
-          cargo build --locked -p ovg-storage --bin ovg-migrate -p ovg-ops --bin ovg-ops
+          cargo build --locked -p ovg-storage --bin ovg-migrate
+          cargo build --locked -p ovg-ops --bin ovg-ops
           cargo test --locked -p openvietgis-api-rust --test house_numbering_integration --no-run
       - name: Build Framework receiver
         working-directory: .stage/framework

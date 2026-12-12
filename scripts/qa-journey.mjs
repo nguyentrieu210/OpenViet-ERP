@@ -9,7 +9,7 @@ import { createServer, request } from 'node:http';
 import { createServer as tlsServer, get as tlsGet } from 'node:https';
 import { resolve, join, extname, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appendFileSync, chmodSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { startRauthyProvider, rauthyIssuer } from './support/rauthy-provider.mjs';
 import { registerSurveyExpense, settleSurveyExpense } from './support/survey-expense-journey.mjs';
 
@@ -181,7 +181,7 @@ function runService(name,cwd,file,port,aud,env) {
   const child=spawn(file,[],{cwd,stdio:['ignore','pipe','pipe'],env:{
     PATH:process.env.PATH, HOME:process.env.HOME,LANG:'C.UTF-8',
     DATABASE_URL:'postgres://ovp_'+name+':'+pgPwd+'@127.0.0.1:44172/pilot_'+name,
-    OVF_BIND_ADDR:host+':'+port,OVF_ENV:'production',OVF_AUTO_MIGRATE:'1',
+    OVF_BLOB_DIR:mkdtempSync(join(scratch,name+'-blobs-')),OVF_BIND_ADDR:host+':'+port,OVF_ENV:'production',OVF_AUTO_MIGRATE:'1',
     OVF_OIDC_ISSUER:rauthyIssuer,OVF_OIDC_AUDIENCE:aud,OVF_OIDC_CLIENT_ID:aud,
     OVF_OIDC_SCOPES:'openid profile email ovf_tenant',
     OVF_OIDC_JWKS_URL:'http://127.0.0.1:44177/jwks',
@@ -228,7 +228,7 @@ async function startServices(w){
   for(const [origin,set] of [[hub,workTokens],[api,tokens]]){
     for(const [k,id] of Object.entries(set)){
       const principal=await webRequest(origin,'/api/auth/me',id);
-      assert.equal(principal.user_id,id.subject);
+      assert.equal(principal.user_id,id.subject,'OIDC principal mismatch '+k+' at '+origin);
       assert.equal(principal.tenant_id,k==='outsider'?outside:tenant);
     }
   }
