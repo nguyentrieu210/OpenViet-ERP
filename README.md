@@ -4,7 +4,7 @@ Enterprise ERP application suite (Accounting, HRM, Expense & Approval Runtime) b
 
 ## Architecture
 
-`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, `ovf-server`, and `@openviet-framework/workbench` to Framework **1.3.0** at commit `b17ba4e5bfcd6f87006ee0dfc4f8d2b7b428bb9c`. See the [Framework upgrade and Rauthy operations guide](./docs/framework13-rauthy-upgrade.md). ERP layers business domains on top of the Workbench:
+`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, `ovf-server`, and `@openviet-framework/workbench` to Framework **1.3.0** at commit `712f3553c9ba1dd8f97da72c14ab179531414127`. See the [Framework upgrade and Rauthy operations guide](./docs/framework13-rauthy-upgrade.md). ERP layers business domains on top of the Workbench:
 
 - `crates/accounting` (`ovf-accounting`): double-entry immutable General Ledger (`rust_decimal`, balanced journals, PostgreSQL immutability trigger on `ovf_acc.gl_entry`, authorized reversals, Cedar RBAC, PostgreSQL `FORCE ROW LEVEL SECURITY`, Trial Balance & Account Ledger JSON/CSV reports).
 - `crates/enterprise` (`ovf-enterprise`): P0 approval runtime with GoRules ZEN decisions and optional Temporal worker. See [P0 runtime](docs/p0-runtime.md).
