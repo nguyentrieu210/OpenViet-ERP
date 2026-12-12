@@ -1,0 +1,19 @@
+name: Verify installation on the dedicated OpenViet staging tenant
+on:
+  push:
+    branches: [qa/ov-app-install-stage-20261212]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm install --prefix "$RUNNER_TEMP/ov-accept" --ignore-scripts --no-fund --no-audit playwright-core@1.56.1
+      - name: Validate login, activation, launch, ownership and independent shutdown
+        env:
+          OV_INSTALL_FIXTURE: ${{ secrets.OV_INSTALL_FIXTURE_1212 }}
+        run: node scripts/ov-install-stage.mjs
