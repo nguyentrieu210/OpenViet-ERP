@@ -1,51 +1,56 @@
 import React from 'react';
-import { WorkbenchApp, type WorkbenchModuleExtension } from '@openviet-framework/workbench';
-import { AccountingPanel } from './components/AccountingPanel';
+import { IconBook, IconCalendar, IconCompass, IconFile, IconUserGroup } from '@arco-design/web-react/icon';
+import { WorkbenchApp, type BusinessWorkspace } from '@openviet-framework/workbench';
+import { AccountingPanel, AccountingProvider, AccountingToolbar } from './components/AccountingPanel';
+import { SurveyCostsPanel } from './components/SurveyCostsPanel';
 import { GisExpensePanel } from './components/GisExpensePanel';
 
-import { SurveyCostsPanel } from './components/SurveyCostsPanel';
-
-const ERP_EXTENSIONS: WorkbenchModuleExtension[] = [
+export const ERP_WORKSPACES: BusinessWorkspace[] = [
   {
-    id: 'accounting',
-    title: 'Kế toán & Sổ cái',
-    commandTitle: 'Kế toán & Sổ cái',
-    commandSubtitle: 'Quản lý tài khoản, ghi sổ và kiểm tra cân đối phát sinh.',
-    commandGroup: 'Phân hệ chuyên sâu',
-    keywords: ['accounting', 'ke toan', 'so cai', 'journal', 'trial balance', 'gl'],
-    badge: 'GL',
-    component: AccountingPanel,
+    id: 'accounting', icon: IconBook, title: 'Kế toán & Sổ cái',
+    keywords: ['kế toán', 'ghi sổ', 'accounting', 'gl'],
+    provider: AccountingProvider,
+    toolbar: AccountingToolbar,
+    panels: [
+      { id: 'accounts', title: 'Hệ thống tài khoản', component: () => <AccountingPanel view="accounts" /> },
+      { id: 'journals', title: 'Bút toán nhật ký', component: () => <AccountingPanel view="journals" />,
+        placement: { relativeTo: 'accounts', direction: 'within' } },
+      { id: 'trial-balance', title: 'Bảng cân đối phát sinh', component: () => <AccountingPanel view="trial-balance" />,
+        placement: { relativeTo: 'accounts', direction: 'below', size: 295 } },
+      { id: 'ledger', title: 'Sổ cái tài khoản', component: () => <AccountingPanel view="ledger" />,
+        placement: { relativeTo: 'trial-balance', direction: 'within' } },
+    ],
   },
   {
-    id: 'gis-expenses',
-    title: 'Chi khảo sát GIS',
-    commandTitle: 'Chi khảo sát GIS',
-    commandSubtitle: 'Liên kết phiếu đề nghị thanh toán với dự án trên bản đồ.',
-    commandGroup: 'Phân hệ chuyên sâu',
-    keywords: ['gis', 'khảo sát', 'dự án', 'expense'],
-    badge: 'GIS',
-    component: GisExpensePanel,
+    id: 'people', icon: IconUserGroup, title: 'Nhân sự', keywords: ['nhân viên', 'phòng ban'],
+    documents: [{ app: 'erp_core', name: 'Employee' }, { app: 'erp_core', name: 'Department' }],
   },
   {
-    id: 'survey-costs',
-    title: 'Bản đồ chi phí',
-    commandTitle: 'Bản đồ chi phí khảo sát',
-    commandSubtitle: 'Đối chiếu số tiền đã ghi sổ theo dự án và xử lý phiếu.',
-    commandGroup: 'Phân hệ chuyên sâu',
-    keywords: ['chi phí', 'khảo sát', 'phê duyệt', 'gis', 'bản đồ'],
-    badge: 'VND',
-    component: SurveyCostsPanel,
+    id: 'attendance', icon: IconCalendar, title: 'Chấm công và nghỉ phép',
+    documents: [{ app: 'hrm', name: 'AttendanceLog' }, { app: 'hrm', name: 'LeaveRequest' }],
+  },
+  {
+    id: 'expenses', icon: IconFile, title: 'Đề nghị thanh toán',
+    documents: [{ app: 'erp_core', name: 'ExpenseClaim' }],
+  },
+  {
+    id: 'gis-expenses', icon: IconCompass, title: 'Chi khảo sát GIS', keywords: ['khảo sát', 'liên kết dự án'],
+    panels: [{ id: 'gis-expenses', title: 'Liên kết dự án', component: GisExpensePanel }],
+  },
+  {
+    id: 'survey-costs', icon: IconCompass, title: 'Bản đồ chi phí',
+    keywords: ['chi phí', 'phê duyệt', 'khảo sát', 'gis', 'bản đồ'],
+    panels: [{ id: 'survey-costs', title: 'Chi phí khảo sát theo dự án', component: SurveyCostsPanel }],
   },
 ];
 
 export function App() {
   return (
     <WorkbenchApp
-      brandName="OpenVietERP"
-      brandSubtitle="ERP Suite · OpenViet-Framework 1.3.0"
+      brandName="OpenViet ERP"
+      brandSubtitle="Nghiệp vụ"
       overviewTitle="Tổng quan ERP"
-      overviewSubtitle="Bộ ứng dụng ERP doanh nghiệp (Kế toán & Sổ cái, Nhân sự HRM, Đề nghị thanh toán) xây dựng trên nền tảng OpenViet-Framework."
-      extensions={ERP_EXTENSIONS}
+      workspaces={ERP_WORKSPACES}
     />
   );
 }
