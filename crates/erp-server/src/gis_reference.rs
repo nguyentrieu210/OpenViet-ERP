@@ -129,7 +129,25 @@ pub(super) struct Runtime {
     authorizer: Arc<CedarAuthorizer>,
 }
 
+pub(super) struct MappedProject {
+    pub tenant_id: Uuid,
+    pub organization_id: Uuid,
+    pub project_id: Uuid,
+    pub label: String,
+    pub open_url: String,
+}
+
 impl Runtime {
+    pub(super) fn mapped_projects(&self) -> impl Iterator<Item = MappedProject> + '_ {
+        self.settings.projects.iter().map(|mapping| MappedProject {
+            tenant_id: mapping.tenant_id,
+            organization_id: mapping.project.reference.organization_id,
+            project_id: mapping.project.reference.project_id,
+            label: mapping.project.label.clone(),
+            open_url: self.settings.link(&mapping.project).open_url,
+        })
+    }
+
     pub(super) async fn configured(
         documents: &DocumentRuntime,
         store: Arc<PgDocumentStore>,

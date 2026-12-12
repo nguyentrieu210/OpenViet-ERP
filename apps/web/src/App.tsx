@@ -3,6 +3,8 @@ import { WorkbenchApp, type WorkbenchModuleExtension } from '@openviet-framework
 import { AccountingPanel } from './components/AccountingPanel';
 import { GisExpensePanel } from './components/GisExpensePanel';
 
+import { SurveyCostsPanel } from './components/SurveyCostsPanel';
+
 const ERP_EXTENSIONS: WorkbenchModuleExtension[] = [
   {
     id: 'accounting',
@@ -23,6 +25,16 @@ const ERP_EXTENSIONS: WorkbenchModuleExtension[] = [
     keywords: ['gis', 'khảo sát', 'dự án', 'expense'],
     badge: 'GIS',
     component: GisExpensePanel,
+  },
+  {
+    id: 'survey-costs',
+    title: 'Bản đồ chi phí',
+    commandTitle: 'Bản đồ chi phí khảo sát',
+    commandSubtitle: 'Đối chiếu số tiền đã ghi sổ theo dự án và xử lý phiếu.',
+    commandGroup: 'Phân hệ chuyên sâu',
+    keywords: ['chi phí', 'khảo sát', 'phê duyệt', 'gis', 'bản đồ'],
+    badge: 'VND',
+    component: SurveyCostsPanel,
   },
 ];
 

@@ -1,4 +1,5 @@
 mod gis_reference;
+mod survey_expenses;
 
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -350,12 +351,14 @@ fn build_erp_router(
     fw_state: AppState,
     acc_state: AccountingState,
     gis: Option<Arc<gis_reference::Runtime>>,
+    survey: Option<Arc<survey_expenses::Runtime>>,
     limiter: RateLimiter,
 ) -> Router {
     // Disable the inner Framework quota. Apply one shared quota to the complete API.
     build_router_with_rate_limit(fw_state, 0)
         .merge(build_accounting_router(acc_state))
         .merge(gis_reference::router(gis))
+        .merge(survey_expenses::router(survey))
         .layer(middleware::from_fn_with_state(
             limiter,
             rate_limit_middleware,
@@ -371,12 +374,17 @@ struct ErpRuntimes {
     documents: Option<DocumentRuntime>,
     accounting: Option<AccountingRuntime>,
     gis: Option<Arc<gis_reference::Runtime>>,
+    survey: Option<Arc<survey_expenses::Runtime>>,
 }
 
 async fn init_runtimes(
     registry: Arc<AppRegistry>,
 ) -> Result<ErpRuntimes, Box<dyn std::error::Error>> {
+    let survey_key = survey_expenses::secret_from_env()?;
     let Some((verifier, auth_mode)) = init_verifier()? else {
+        if survey_key.is_some() {
+            return Err("survey settlement requires authenticated ERP runtime".into());
+        }
         return Ok(ErpRuntimes::default());
     };
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
@@ -411,6 +419,11 @@ async fn init_runtimes(
         };
         let gis =
             gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?;
+        let survey = survey_key
+            .map(|key| survey_expenses::Runtime::configured(
+                key, gis.as_deref(), documents.clone(), acc_store.clone(), acc_authz.clone(),
+            ))
+            .transpose()?;
         return Ok(ErpRuntimes {
             documents: Some(documents.clone()),
             accounting: Some(AccountingRuntime {
@@ -418,9 +431,13 @@ async fn init_runtimes(
                 documents,
             }),
             gis,
+            survey,
         });
     }
 
+    if survey_key.is_some() {
+        return Err("survey settlement requires PostgreSQL".into());
+    }
     if env::var("OVF_DEV_MEMORY_STORE").as_deref() == Ok("1") {
         validate_production_config(&mode, auth_mode, "memory", blob_backend, allow_staging_auth)
             .map_err(std::io::Error::other)?;
@@ -446,6 +463,7 @@ async fn init_runtimes(
                 documents,
             }),
             gis: None,
+            survey: None,
         });
     }
 
@@ -456,7 +474,7 @@ async fn init_runtimes(
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry = Arc::new(build_erp_registry()?);
     let plugins = Arc::new(build_plugin_runtime()?);
-    let ErpRuntimes { documents, accounting, gis } = init_runtimes(registry.clone()).await?;
+    let ErpRuntimes { documents, accounting, gis, survey } = init_runtimes(registry.clone()).await?;
     let backend = documents.as_ref().map_or("disabled", |d| d.backend);
     let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
 
@@ -476,6 +494,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             runtime: accounting,
         },
         gis,
+        survey,
         RateLimiter::from_env(),
     );
 
@@ -542,6 +561,7 @@ mod tests {
                     documents,
                 }),
             },
+            None,
             None,
             limiter,
         );

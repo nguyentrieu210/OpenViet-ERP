@@ -1,4 +1,4 @@
-name: Survey integration build preflight
+name: Survey to ledger staging
 on:
   push:
     branches: [qa/p1-journey-20261212]
@@ -22,8 +22,8 @@ jobs:
       OVG085_TEST_ISOLATED: '1'
       OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
       OVG_HN_TEST_ADMIN_URL: postgres://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
-      GIS_REV: 'fbdd38ec432a6a2d1d4a3a0bd1cd649d179139bd'
-      FRAMEWORK_REV: 'cb50ef8745475aa9a34abe6dce0a13ab41550f31'
+      GIS_REV: '5a0b78d0e55af74ed8050ff506d7188354b0b00d'
+      FRAMEWORK_REV: 'a8fe2f8b764afdedec3fdce8ae4cff57f30e6737'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,6 +74,7 @@ jobs:
         run: cargo build --locked -p ovf-server --bin ovf-server
       - name: Build ERP service and production web application
         run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
           cargo build --locked -p ovf-erp-server --bin ovf-erp-server
           corepack enable
           corepack pnpm install --frozen-lockfile
@@ -87,6 +88,9 @@ jobs:
           docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
           test -x target/debug/ovg-ops
           test -x target/debug/ovg-migrate
+      - name: Authenticate five identities and verify all ten stages
+        timeout-minutes: 15
+        run: node scripts/qa-journey.mjs
       - name: Drop only the ephemeral job stack
         if: always()
         working-directory: .stage/gis
