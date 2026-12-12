@@ -1,50 +1,54 @@
-import React from 'react';
-import { IconBook, IconCalendar, IconCompass, IconFile, IconUserGroup } from '@arco-design/web-react/icon';
-import { WorkbenchApp, type BusinessWorkspace } from '@openviet-framework/workbench';
-import { AccountingPanel, AccountingProvider, AccountingToolbar } from './components/AccountingPanel';
-import { GisExpensePanel } from './components/GisExpensePanel';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiUrl, WorkbenchApp } from '@openviet-framework/workbench';
+import { appUrl, currentApp, ERP_WORKSPACES } from './business/catalog';
+import { AppDirectory } from './business/AppDirectory';
 
-export const ERP_WORKSPACES: BusinessWorkspace[] = [
-  {
-    id: 'accounting', icon: IconBook, title: 'Kế toán & Sổ cái',
-    keywords: ['kế toán', 'ghi sổ', 'accounting', 'gl'],
-    provider: AccountingProvider,
-    toolbar: AccountingToolbar,
-    panels: [
-      { id: 'accounts', title: 'Hệ thống tài khoản', component: () => <AccountingPanel view="accounts" /> },
-      { id: 'journals', title: 'Bút toán nhật ký', component: () => <AccountingPanel view="journals" />,
-        placement: { relativeTo: 'accounts', direction: 'within' } },
-      { id: 'trial-balance', title: 'Bảng cân đối phát sinh', component: () => <AccountingPanel view="trial-balance" />,
-        placement: { relativeTo: 'accounts', direction: 'below', size: 295 } },
-      { id: 'ledger', title: 'Sổ cái tài khoản', component: () => <AccountingPanel view="ledger" />,
-        placement: { relativeTo: 'trial-balance', direction: 'within' } },
-    ],
-  },
-  {
-    id: 'people', icon: IconUserGroup, title: 'Nhân sự', keywords: ['nhân viên', 'phòng ban'],
-    documents: [{ app: 'erp_core', name: 'Employee' }, { app: 'erp_core', name: 'Department' }],
-  },
-  {
-    id: 'attendance', icon: IconCalendar, title: 'Chấm công và nghỉ phép',
-    documents: [{ app: 'hrm', name: 'AttendanceLog' }, { app: 'hrm', name: 'LeaveRequest' }],
-  },
-  {
-    id: 'expenses', icon: IconFile, title: 'Đề nghị thanh toán',
-    documents: [{ app: 'erp_core', name: 'ExpenseClaim' }],
-  },
-  {
-    id: 'gis-expenses', icon: IconCompass, title: 'Chi khảo sát GIS', keywords: ['khảo sát', 'liên kết dự án'],
-    panels: [{ id: 'gis-expenses', title: 'Liên kết dự án', component: GisExpensePanel }],
-  },
-];
+export { ERP_WORKSPACES };
 
 export function App() {
+  const [enabled, setEnabled] = useState<typeof ERP_WORKSPACES>();
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      const response = await fetch(apiUrl('/api/erp/apps'), { signal: controller.signal, cache: 'no-store' });
+      if (!response.ok) throw Error('Cannot load ERP apps');
+      const ids: unknown = await response.json();
+      if (!Array.isArray(ids)) throw Error('Invalid ERP app catalog');
+      const apps = ERP_WORKSPACES.filter(item => ids.includes(item.id));
+      if (!apps.length) throw Error('No supported ERP apps');
+      if (!controller.signal.aborted) setEnabled(apps);
+    }
+    void load().catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  }, []);
+  const [app, setApp] = useState(currentApp);
+  useEffect(() => {
+    const restore = () => setApp(currentApp());
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
+  useEffect(() => {
+    document.title = app && enabled?.includes(app) ? app.title + ' · OpenViet ERP' : 'OpenViet ERP';
+  }, [app, enabled]);
+  const navigate = useCallback((id?: string) => {
+    const url = appUrl(id);
+    if (url.href !== window.location.href) window.history.pushState(null, '', url);
+    setApp(currentApp());
+  }, []);
+  const route = useMemo(() => ({ id: app && enabled?.includes(app) ? app.id : undefined, navigate }), [app, enabled, navigate]);
+
+  if (error) return <main role="alert">Không tải được danh sách ứng dụng ERP. <button onClick={() => window.location.reload()}>Thử lại</button></main>;
+  if (!enabled) return <main role="status">Đang tải ứng dụng ERP…</main>;
+
   return (
     <WorkbenchApp
       brandName="OpenViet ERP"
       brandSubtitle="Nghiệp vụ"
-      overviewTitle="Tổng quan ERP"
-      workspaces={ERP_WORKSPACES}
+      overviewTitle="Ứng dụng ERP"
+      workspaces={enabled}
+      productHome={AppDirectory}
+      productRoute={route}
     />
   );
 }

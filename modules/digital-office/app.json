@@ -1,0 +1,408 @@
+{
+  "id": "digital_office",
+  "label": "Văn phòng số",
+  "version": 1,
+  "description": "Quản lý văn bản đến, trình duyệt văn bản đi và theo dõi công việc từ văn bản hoặc biên bản họp.",
+  "dependencies": [
+    "erp_core"
+  ],
+  "doctypes": [
+    {
+      "name": "IncomingDocument",
+      "label": "Văn bản đến",
+      "version": 1,
+      "description": "Vào sổ văn bản đến, ghi đơn vị xử lý và hạn phản hồi.",
+      "is_submittable": true,
+      "naming_series": "DEN-.YYYY.-.####",
+      "title_field": "subject",
+      "fields": [
+        {
+          "name": "document_no",
+          "label": "Số, ký hiệu",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Tiếp nhận"
+        },
+        {
+          "name": "subject",
+          "label": "Trích yếu",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Tiếp nhận"
+        },
+        {
+          "name": "sender",
+          "label": "Nơi gửi",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Tiếp nhận"
+        },
+        {
+          "name": "received_date",
+          "label": "Ngày đến",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Tiếp nhận"
+        },
+        {
+          "name": "department",
+          "label": "Đơn vị xử lý",
+          "field_type": "link",
+          "target_doctype": "erp_core.Department",
+          "section": "Chuyển xử lý"
+        },
+        {
+          "name": "due_date",
+          "label": "Hạn phản hồi",
+          "field_type": "date",
+          "in_list_view": true,
+          "section": "Chuyển xử lý"
+        },
+        {
+          "name": "instructions",
+          "label": "Ý kiến chỉ đạo",
+          "field_type": "textarea",
+          "section": "Chuyển xử lý"
+        }
+      ]
+    },
+    {
+      "name": "OutgoingDocument",
+      "label": "Văn bản đi",
+      "version": 1,
+      "description": "Trình duyệt nội dung trước khi phát hành văn bản.",
+      "is_submittable": true,
+      "naming_series": "DI-.YYYY.-.####",
+      "title_field": "subject",
+      "workflow": {
+        "version": 1,
+        "states": [
+          {
+            "name": "draft",
+            "label": "Bản nháp",
+            "doc_status": "draft",
+            "is_initial": true
+          },
+          {
+            "name": "pending_approval",
+            "label": "Chờ duyệt",
+            "doc_status": "draft"
+          },
+          {
+            "name": "approved",
+            "label": "Đã duyệt",
+            "doc_status": "submitted"
+          },
+          {
+            "name": "cancelled",
+            "label": "Đã hủy",
+            "doc_status": "cancelled",
+            "is_terminal": true
+          }
+        ],
+        "transitions": [
+          {
+            "action": "request_approval",
+            "label": "Trình duyệt",
+            "from_state": "draft",
+            "to_state": "pending_approval",
+            "allowed_roles": [
+              "editor",
+              "admin"
+            ]
+          },
+          {
+            "action": "approve",
+            "label": "Phê duyệt",
+            "from_state": "pending_approval",
+            "to_state": "approved",
+            "allowed_roles": [
+              "approver",
+              "admin"
+            ],
+            "forbid_creator": true
+          },
+          {
+            "action": "reject",
+            "label": "Trả lại để sửa",
+            "from_state": "pending_approval",
+            "to_state": "draft",
+            "allowed_roles": [
+              "approver",
+              "admin"
+            ],
+            "forbid_creator": true,
+            "require_comment": true
+          },
+          {
+            "action": "cancel",
+            "label": "Hủy văn bản",
+            "from_state": "approved",
+            "to_state": "cancelled",
+            "allowed_roles": [
+              "approver",
+              "admin"
+            ],
+            "require_comment": true
+          }
+        ]
+      },
+      "fields": [
+        {
+          "name": "document_no",
+          "label": "Số, ký hiệu",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "unique": true,
+          "section": "Thông tin văn bản"
+        },
+        {
+          "name": "subject",
+          "label": "Trích yếu",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin văn bản"
+        },
+        {
+          "name": "recipient",
+          "label": "Nơi nhận",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin văn bản"
+        },
+        {
+          "name": "issue_date",
+          "label": "Ngày dự kiến ban hành",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin văn bản"
+        },
+        {
+          "name": "department",
+          "label": "Đơn vị soạn thảo",
+          "field_type": "link",
+          "target_doctype": "erp_core.Department",
+          "section": "Soạn thảo"
+        },
+        {
+          "name": "incoming_document",
+          "label": "Trả lời văn bản đến",
+          "field_type": "link",
+          "target_doctype": "IncomingDocument",
+          "section": "Soạn thảo"
+        },
+        {
+          "name": "content",
+          "label": "Nội dung",
+          "field_type": "textarea",
+          "required": true,
+          "section": "Soạn thảo"
+        }
+      ]
+    },
+    {
+      "name": "OfficeTask",
+      "label": "Công việc",
+      "version": 1,
+      "description": "Theo dõi người phụ trách, thời hạn và xác nhận kết quả công việc.",
+      "is_submittable": true,
+      "naming_series": "CV-.YYYY.-.####",
+      "title_field": "subject",
+      "workflow": {
+        "version": 1,
+        "states": [
+          {
+            "name": "in_progress",
+            "label": "Đang xử lý",
+            "doc_status": "draft",
+            "is_initial": true
+          },
+          {
+            "name": "pending_confirmation",
+            "label": "Chờ xác nhận",
+            "doc_status": "draft"
+          },
+          {
+            "name": "completed",
+            "label": "Đã hoàn thành",
+            "doc_status": "submitted"
+          },
+          {
+            "name": "cancelled",
+            "label": "Đã hủy",
+            "doc_status": "cancelled",
+            "is_terminal": true
+          }
+        ],
+        "transitions": [
+          {
+            "action": "report_completion",
+            "label": "Báo cáo kết quả",
+            "from_state": "in_progress",
+            "to_state": "pending_confirmation",
+            "allowed_roles": [
+              "editor",
+              "admin"
+            ],
+            "require_comment": true
+          },
+          {
+            "action": "confirm",
+            "label": "Xác nhận hoàn thành",
+            "from_state": "pending_confirmation",
+            "to_state": "completed",
+            "allowed_roles": [
+              "approver",
+              "admin"
+            ]
+          },
+          {
+            "action": "return_task",
+            "label": "Yêu cầu làm lại",
+            "from_state": "pending_confirmation",
+            "to_state": "in_progress",
+            "allowed_roles": [
+              "approver",
+              "admin"
+            ],
+            "require_comment": true
+          },
+          {
+            "action": "cancel",
+            "label": "Hủy xác nhận",
+            "from_state": "completed",
+            "to_state": "cancelled",
+            "allowed_roles": [
+              "approver",
+              "admin"
+            ],
+            "require_comment": true
+          }
+        ]
+      },
+      "fields": [
+        {
+          "name": "subject",
+          "label": "Tên công việc",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin công việc"
+        },
+        {
+          "name": "assignee",
+          "label": "Người phụ trách",
+          "field_type": "link",
+          "target_doctype": "erp_core.Employee",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin công việc"
+        },
+        {
+          "name": "due_date",
+          "label": "Hạn hoàn thành",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin công việc"
+        },
+        {
+          "name": "department",
+          "label": "Đơn vị thực hiện",
+          "field_type": "link",
+          "target_doctype": "erp_core.Department",
+          "section": "Thông tin công việc"
+        },
+        {
+          "name": "instructions",
+          "label": "Yêu cầu và kết quả cần đạt",
+          "field_type": "textarea",
+          "section": "Thông tin công việc"
+        },
+        {
+          "name": "incoming_document",
+          "label": "Văn bản đến",
+          "field_type": "link",
+          "target_doctype": "IncomingDocument",
+          "section": "Căn cứ giao việc"
+        },
+        {
+          "name": "meeting_minute",
+          "label": "Biên bản họp",
+          "field_type": "link",
+          "target_doctype": "MeetingMinute",
+          "section": "Căn cứ giao việc"
+        }
+      ]
+    },
+    {
+      "name": "MeetingMinute",
+      "label": "Biên bản họp",
+      "version": 1,
+      "description": "Ghi nhận thành phần, nội dung và kết luận cuộc họp.",
+      "is_submittable": true,
+      "naming_series": "BBH-.YYYY.-.####",
+      "title_field": "subject",
+      "fields": [
+        {
+          "name": "subject",
+          "label": "Chủ đề",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Cuộc họp"
+        },
+        {
+          "name": "meeting_date",
+          "label": "Ngày họp",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Cuộc họp"
+        },
+        {
+          "name": "chair",
+          "label": "Chủ trì",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Cuộc họp"
+        },
+        {
+          "name": "department",
+          "label": "Đơn vị tổ chức",
+          "field_type": "link",
+          "target_doctype": "erp_core.Department",
+          "section": "Cuộc họp"
+        },
+        {
+          "name": "participants",
+          "label": "Thành phần tham dự",
+          "field_type": "textarea",
+          "section": "Cuộc họp"
+        },
+        {
+          "name": "discussion",
+          "label": "Nội dung thảo luận",
+          "field_type": "textarea",
+          "section": "Biên bản"
+        },
+        {
+          "name": "conclusions",
+          "label": "Kết luận",
+          "field_type": "textarea",
+          "required": true,
+          "section": "Biên bản"
+        }
+      ]
+    }
+  ]
+}

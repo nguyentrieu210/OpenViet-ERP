@@ -7,7 +7,7 @@ import type {
   AccountType,
   JournalEntryRecord,
   TrialBalanceReport,
-} from '../types';
+} from './types';
 
 interface DraftLine {
   account_code: string;

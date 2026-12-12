@@ -1,16 +1,15 @@
 # OpenViet-ERP
 
-Enterprise ERP application suite (Accounting, HRM, Expense & Approval Runtime) built on top of [`OpenViet-Framework`](https://github.com/nguyentrieu210/OpenViet-Framework).
+Enterprise ERP suite built on [`OpenViet-Framework`](https://github.com/nguyentrieu210/OpenViet-Framework). See [application selection and direct links](docs/business-apps.md) and the [Văn phòng số guide](docs/digital-office.md).
 
 ## Architecture
 
-`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, `ovf-server`, and `@openviet-framework/workbench` to Framework **1.3.0** at commit `cb50ef8745475aa9a34abe6dce0a13ab41550f31`. See the [Framework upgrade and Rauthy operations guide](./docs/framework13-rauthy-upgrade.md). ERP layers business domains on top of the Workbench:
+`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, `ovf-server`, and `@openviet-framework/workbench` to Framework **1.3.0** at commit `f2f7572fb2c0b8631707aadf2bae00094001d294`. See the [Framework upgrade and Rauthy operations guide](./docs/framework13-rauthy-upgrade.md).
 
 - `crates/accounting` (`ovf-accounting`): double-entry immutable General Ledger (`rust_decimal`, balanced journals, PostgreSQL immutability trigger on `ovf_acc.gl_entry`, authorized reversals, Cedar RBAC, PostgreSQL `FORCE ROW LEVEL SECURITY`, Trial Balance & Account Ledger JSON/CSV reports).
 - `crates/enterprise` (`ovf-enterprise`): P0 approval runtime with GoRules ZEN decisions and optional Temporal worker. See [P0 runtime](docs/p0-runtime.md).
-- `crates/erp-server` (`ovf-erp-server`): Axum server composing `ovf-server`'s framework router (`/api/openapi.json`, `/api/custom-doctypes`, `/api/docs/*`, `/api/plugins/*`) with `/api/accounting/*` endpoints and ERP manifests (`modules/erp-core/app.json`, `modules/hrm/app.json`).
-- `modules/erp-core/app.json` & `modules/hrm/app.json`: declarative ERP DocTypes (`Department`, `Employee`, `ExpenseClaim`, `LeaveRequest`, `AttendanceLog`).
-- `apps/web` (`@openviet-erp/web`): thin ERP shell mounting `AccountingPanel` into `@openviet-framework/workbench`'s extensible `WorkbenchApp` (zero duplicated workbench code).
+- `crates/erp-server` composes document manifests from `modules/`, mounts enabled accounting and GIS routes, and serves the resolved app list at `GET /api/erp/apps`.
+- `apps/web/src/business/` contains six business apps with a shared command registry, identity and Dockview Workbench.
 
 ## Local development
 

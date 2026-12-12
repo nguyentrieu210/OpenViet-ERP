@@ -1,0 +1,76 @@
+diff --git a/src/WorkbenchApp.tsx b/src/WorkbenchApp.tsx
+index 979c089d80915a09e8c386511185c89f7a2d6fb4..933bafa3db692bb317c6262077ce49bc878358ae 100644
+--- a/src/WorkbenchApp.tsx
++++ b/src/WorkbenchApp.tsx
+@@ -96,6 +96,8 @@ export interface WorkbenchAppProps {
+   extensions?: WorkbenchModuleExtension[];
+   /** Domain UI provided by a standalone product, or by app id in a managed shell. */
+   workspaces?: readonly BusinessWorkspace[];
++  productHome?: React.FunctionComponent;
++  productRoute?: { id?: string; navigate: (id?: string) => void };
+   applicationWorkspaces?: Readonly<Record<string, readonly BusinessWorkspace[]>>;
+   /** Supplied by ApplicationShell after server-side identity verification. */
+   managedSession?: ManagedWorkbenchSession;
+@@ -138,6 +140,8 @@ export function WorkbenchApp({
+   apiBaseUrl,
+   extensions = NO_EXTENSIONS,
+   workspaces: productWorkspaces = NO_WORKSPACES,
++  productHome,
++  productRoute,
+   applicationWorkspaces,
+   organizationName,
+   displayName,
+@@ -222,9 +226,15 @@ export function WorkbenchApp({
+   const selectBusiness = useCallback((item?: Selection) => {
+     requestAssistant.current = window.innerWidth > 768 && !!dockRef.current?.getPanel("assistant")?.api.isVisible;
+     setSelections(prev => ({ ...prev, [namespace]: item }));
++    if (!isManaged) productRoute?.navigate(item?.id);
+     setMobileNavOpen(false);
+     if (scope && initialDocType && onWorkspace) onWorkspace(scope);
+-  }, [namespace, scope, initialDocType, onWorkspace]);
++  }, [namespace, scope, initialDocType, onWorkspace, isManaged, productRoute]);
++  useEffect(() => {
++    if (isManaged || !productRoute || loading) return;
++    const id = productRoute.id;
++    setSelections(prev => prev['']?.id === id ? prev : { ...prev, '': id ? { id } : undefined });
++  }, [isManaged, productRoute, loading]);
+   const definition = initialDocType ? undefined : workspaces.find(item => item.id === business?.id);
+   const inBusiness = Boolean(definition || scope);
+   const preferenceScope = isManaged ? brandName + ":" + layoutUserId : brandName;
+@@ -299,7 +309,7 @@ export function WorkbenchApp({
+       string,
+       React.FunctionComponent<IDockviewPanelProps<any>>
+     > = {
+-      overview: HomePanel,
++      overview: !isManaged && mode === 'business' && productHome ? productHome : HomePanel,
+       cloud: CloudPanel,
+       "work-detail": DetailPanel,
+       assistant: AssistantPanel,
+@@ -319,4 +329,4 @@ export function WorkbenchApp({
+       map[ext.id] = ext.component;
+     }
+     return map;
+-  }, [extensions]);
++  }, [extensions, isManaged, mode, productHome]);
+@@ -1378,7 +1388,7 @@ export function WorkbenchApp({
+                   : "Chưa sẵn sàng"}
+             {!home && <><span className="wb-status-separator" />
+             {definition ? definition.title : <>
+-              {!scope && apps.length + " ứng dụng · "}
++              {!scope && (!isManaged && productHome ? workspaces.length : apps.length) + " ứng dụng · "}
+               {doctypes.filter((doc) => !doc.is_child && (!scope || doc.app === scope)).length} danh mục
+             </>}</>}
+           </span>
+diff --git a/src/WorkspaceDock.tsx b/src/WorkspaceDock.tsx
+index 59fa80abe34582aee91b15bcee693edcbe2f4f16..60e228ad20ce58c4e761697252423e01422d018f 100644
+--- a/src/WorkspaceDock.tsx
++++ b/src/WorkspaceDock.tsx
+@@ -81,7 +81,7 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
+   const Toolbar = definition?.toolbar;
+   const Provider = definition?.provider ?? React.Fragment;
+   const registry = useMemo(() => {
+-    const map: Props['components'] = { ...components, overview: app || definition ? AppHome : HomePanel };
++    const map: Props['components'] = { ...components, overview: app || definition ? AppHome : components.overview ?? HomePanel };
+     if (definition) for (const panel of definition.panels ?? []) map[panelKey(definition.id, panel.id)] = panel.component;
+     return map;
+   }, [components, definition, app]);

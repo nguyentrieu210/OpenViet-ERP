@@ -1,0 +1,262 @@
+use super::*;
+
+async fn document_request(
+    app: &Router,
+    token: &str,
+    method: Method,
+    path: &str,
+    body: Value,
+    expected: StatusCode,
+) -> Value {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let result = json_body(response).await;
+    assert_eq!(status, expected, "{path}: {result}");
+    result
+}
+
+#[tokio::test]
+async fn digital_office_isolates_drafts_and_requires_another_authorized_approver() {
+    let (app, verifier) = authenticated_erp_app(RateLimiter::new(100));
+    let tenant = Uuid::new_v4();
+    let issue = |tenant, user: &str, role| {
+        let actor = Principal::from_verified(tenant, user.into(), [role]).unwrap();
+        verifier.issue_token(&actor, 300).unwrap()
+    };
+    // An admin has both create and approve rights, but cannot approve their own draft.
+    let author = issue(tenant, "author", Role::Admin);
+    let reviewer = issue(tenant, "reviewer", Role::Approver);
+    let viewer = issue(tenant, "viewer", Role::Viewer);
+    let outsider = issue(Uuid::new_v4(), "outsider", Role::Admin);
+    let path = "/api/docs/digital_office/OutgoingDocument";
+    let mut data = json!({
+        "document_no": "14/CV-2026", "subject": "Phản hồi", "recipient": "Đơn vị A",
+        "issue_date": "2026-12-13", "content": "Thống nhất"
+    });
+    document_request(
+        &app,
+        &viewer,
+        Method::POST,
+        path,
+        json!({"data": data}),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    document_request(
+        &app,
+        &author,
+        Method::POST,
+        path,
+        json!({"data": {}}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    let draft = document_request(
+        &app,
+        &author,
+        Method::POST,
+        path,
+        json!({"data": data}),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(draft["workflow_state"], "draft");
+    let record = format!("{path}/{}", draft["id"].as_str().unwrap());
+    let blocked = document_request(
+        &app,
+        &author,
+        Method::POST,
+        &format!("{record}/submit"),
+        json!({"expected_version": draft["version"]}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(blocked["error"], "workflow_required");
+    document_request(
+        &app,
+        &outsider,
+        Method::GET,
+        &record,
+        Value::Null,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+
+    data["subject"] = json!("Phản hồi đề nghị");
+    let edit = json!({"expected_version": draft["version"], "data": data});
+    let revised = document_request(
+        &app,
+        &author,
+        Method::PATCH,
+        &record,
+        edit.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    document_request(
+        &app,
+        &author,
+        Method::PATCH,
+        &record,
+        edit,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let workflow = format!("{record}/workflow");
+    let pending = document_request(
+        &app,
+        &author,
+        Method::POST,
+        &workflow,
+        json!({"expected_version": revised["version"], "action": "request_approval"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(pending["workflow_state"], "pending_approval");
+    let approve = json!({"expected_version": pending["version"], "action": "approve"});
+    document_request(
+        &app,
+        &author,
+        Method::POST,
+        &workflow,
+        approve.clone(),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    document_request(
+        &app,
+        &reviewer,
+        Method::POST,
+        &workflow,
+        approve,
+        StatusCode::OK,
+    )
+    .await;
+    let saved = document_request(
+        &app,
+        &author,
+        Method::GET,
+        &record,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(saved["workflow_state"], "approved");
+    assert_eq!(saved["data"]["subject"], data["subject"]);
+    let blocked = document_request(
+        &app,
+        &reviewer,
+        Method::POST,
+        &format!("{record}/cancel"),
+        json!({"expected_version": saved["version"]}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(blocked["error"], "workflow_required");
+    let cancelled = document_request(
+        &app,
+        &reviewer,
+        Method::POST,
+        &workflow,
+        json!({"expected_version": saved["version"], "action": "cancel", "comment": "Đính chính"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(cancelled["workflow_state"], "cancelled");
+}
+
+#[tokio::test]
+async fn incoming_documents_keep_standard_submission() {
+    let (app, verifier) = authenticated_erp_app(RateLimiter::new(100));
+    let actor = Principal::from_verified(Uuid::new_v4(), "clerk".into(), [Role::Admin]).unwrap();
+    let token = verifier.issue_token(&actor, 300).unwrap();
+    let path = "/api/docs/digital_office/IncomingDocument";
+    let draft = document_request(
+        &app,
+        &token,
+        Method::POST,
+        path,
+        json!({"data": {
+            "document_no": "12/CV-2026", "subject": "Mời họp",
+            "sender": "Đơn vị A", "received_date": "2026-12-12"
+        }}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let submitted = document_request(
+        &app,
+        &token,
+        Method::POST,
+        &format!("{path}/{}/submit", draft["id"].as_str().unwrap()),
+        json!({"expected_version": draft["version"]}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(submitted["status"], "submitted");
+}
+
+#[tokio::test]
+async fn office_task_links_a_meeting_and_employee_and_tracks_completion() {
+    let (app, verifier) = authenticated_erp_app(RateLimiter::new(100));
+    let tenant = Uuid::new_v4();
+    let actor = Principal::from_verified(tenant, "clerk".into(), [Role::Editor]).unwrap();
+    let approver = Principal::from_verified(tenant, "lead".into(), [Role::Approver]).unwrap();
+    let token = verifier.issue_token(&actor, 300).unwrap();
+    let reviewer = verifier.issue_token(&approver, 300).unwrap();
+    let employee = document_request(
+            &app, &token, Method::POST, "/api/docs/erp_core/Employee",
+            json!({"data": {"employee_code":"OFF-1", "full_name":"Nhân viên thử nghiệm", "employment_type":"full_time"}}),
+            StatusCode::CREATED,
+        ).await;
+    let minutes = document_request(
+        &app,
+        &token,
+        Method::POST,
+        "/api/docs/digital_office/MeetingMinute",
+        json!({"data": {
+            "subject":"Họp tuần", "meeting_date":"2026-12-12",
+            "chair":"Trưởng phòng", "conclusions":"Bổ sung báo cáo"
+        }}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = "/api/docs/digital_office/OfficeTask";
+    let task = document_request(
+        &app,
+        &token,
+        Method::POST,
+        path,
+        json!({"data": {
+            "subject":"Bổ sung báo cáo", "assignee":employee["id"],
+            "due_date":"2026-12-14", "meeting_minute":minutes["id"]
+        }}),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(task["workflow_state"], "in_progress");
+    let workflow = format!("{path}/{}/workflow", task["id"].as_str().unwrap());
+    let report = document_request(
+            &app, &token, Method::POST, &workflow,
+            json!({"expected_version":task["version"], "action":"report_completion", "comment":"Đã bổ sung"}),
+            StatusCode::OK,
+        ).await;
+    assert_eq!(report["workflow_state"], "pending_confirmation");
+    let confirmed = document_request(
+        &app,
+        &reviewer,
+        Method::POST,
+        &workflow,
+        json!({"expected_version":report["version"], "action":"confirm"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(confirmed["workflow_state"], "completed");
+    assert_eq!(confirmed["status"], "submitted");
+}

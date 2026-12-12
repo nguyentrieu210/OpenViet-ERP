@@ -79,6 +79,7 @@ services:
         condition: service_completed_successfully
     environment:
       OVF_ENV: production
+      ERP_APPS: ${ERP_APPS-accounting,people,attendance,expenses,gis-expenses,digital-office}
       OVF_BIND_ADDR: 0.0.0.0:8080
       OVF_AUTO_MIGRATE: "1"
       ERP_GIS_ORIGIN: ${ERP_GIS_ORIGIN:-}
