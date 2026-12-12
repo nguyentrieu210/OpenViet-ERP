@@ -14,7 +14,7 @@ permissions:
 
 env:
   ERP_GIS_BROWSER_ORIGIN: https://127.0.0.1:44174
-  ERP_GIS_BROWSER_SHA: 4d7b15c4ff3b15ab8fabacf3da797bff77b0caec
+  ERP_GIS_BROWSER_SHA: fbdd38ec432a6a2d1d4a3a0bd1cd649d179139bd
 
 jobs:
   docker:
