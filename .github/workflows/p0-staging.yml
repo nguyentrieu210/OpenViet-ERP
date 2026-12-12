@@ -190,7 +190,11 @@ jobs:
                 assert.deepEqual(user.roles,['viewer']);
                 console.log(key,'SSO, isolated audience, tenant and viewer verified');
                 if(key==='fw')await app.getByRole('heading',{name:'Ứng dụng của bạn',exact:true}).waitFor();
-                // VERIFY_ACCOUNTING
+                if(key==='fw'){
+                  const deniedAdmin=await fetch(prefix+'/api/admin/ecosystem/sources/gis-p0/receipts?limit=1',{headers:{...headers,'X-Ovp0-Access':'Bearer '+at},redirect:'manual'});
+                  console.log('Viewer vs admin receipts',deniedAdmin.status);
+                  assert.equal(deniedAdmin.status,403);
+                }
                 await app.waitForLoadState('networkidle');
                 await app.unrouteAll({behavior:'wait'});
                 assert.deepEqual(routeErrors,[]);
