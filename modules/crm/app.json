@@ -1,0 +1,160 @@
+{
+  "id": "crm",
+  "label": "Khách hàng",
+  "version": 1,
+  "dependencies": [],
+  "doctypes": [
+    {
+      "name": "Customer",
+      "label": "Khách hàng",
+      "version": 1,
+      "title_field": "code",
+      "fields": [
+        {
+          "name": "code",
+          "label": "Mã khách hàng",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "unique": true
+        },
+        {
+          "name": "customer_name",
+          "label": "Tên khách hàng",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "phone_number",
+          "label": "Điện thoại",
+          "field_type": "phone",
+          "required": false,
+          "in_list_view": true
+        },
+        {
+          "name": "email_address",
+          "label": "Email",
+          "field_type": "email",
+          "required": false,
+          "in_list_view": true
+        },
+        {
+          "name": "address",
+          "label": "Địa chỉ",
+          "field_type": "text",
+          "required": false,
+          "in_list_view": true
+        }
+      ]
+    },
+    {
+      "name": "Opportunity",
+      "label": "Cơ hội bán hàng",
+      "version": 1,
+      "title_field": "subject",
+      "fields": [
+        {
+          "name": "subject",
+          "label": "Tên cơ hội",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "customer",
+          "label": "Khách hàng",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "Customer"
+        },
+        {
+          "name": "stage",
+          "label": "Giai đoạn",
+          "field_type": "select",
+          "required": true,
+          "in_list_view": true,
+          "options": [
+            "Tiếp nhận",
+            "Tư vấn",
+            "Báo giá",
+            "Thành công",
+            "Thất bại"
+          ],
+          "default": "Tiếp nhận"
+        },
+        {
+          "name": "estimate",
+          "label": "Giá trị dự kiến (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "next_contact",
+          "label": "Ngày liên hệ tiếp theo",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        }
+      ],
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "estimate",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Giá trị dự kiến (đ) không được âm."
+        }
+      ]
+    },
+    {
+      "name": "ContactLog",
+      "label": "Lịch sử liên hệ",
+      "version": 1,
+      "title_field": "summary",
+      "fields": [
+        {
+          "name": "customer",
+          "label": "Khách hàng",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "Customer"
+        },
+        {
+          "name": "contact_date",
+          "label": "Ngày liên hệ",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "channel",
+          "label": "Kênh",
+          "field_type": "select",
+          "required": true,
+          "in_list_view": true,
+          "options": [
+            "Điện thoại",
+            "Email",
+            "Gặp trực tiếp"
+          ],
+          "default": "Điện thoại"
+        },
+        {
+          "name": "summary",
+          "label": "Nội dung",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        }
+      ]
+    }
+  ]
+}

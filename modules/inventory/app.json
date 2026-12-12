@@ -1,0 +1,198 @@
+{
+  "id": "inventory",
+  "label": "Kho",
+  "version": 1,
+  "dependencies": [],
+  "doctypes": [
+    {
+      "name": "Warehouse",
+      "label": "Kho hàng",
+      "version": 1,
+      "title_field": "code",
+      "fields": [
+        {
+          "name": "code",
+          "label": "Mã kho",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "unique": true
+        },
+        {
+          "name": "name_vi",
+          "label": "Tên kho",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "location",
+          "label": "Địa điểm",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        }
+      ]
+    },
+    {
+      "name": "Item",
+      "label": "Hàng hóa và vật tư",
+      "version": 1,
+      "title_field": "code",
+      "fields": [
+        {
+          "name": "code",
+          "label": "Mã hàng",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "unique": true
+        },
+        {
+          "name": "description_vi",
+          "label": "Tên hàng",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "uom",
+          "label": "Đơn vị tính",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "kind",
+          "label": "Loại",
+          "field_type": "select",
+          "required": true,
+          "in_list_view": true,
+          "options": [
+            "Hàng hóa",
+            "Nguyên liệu",
+            "Thành phẩm"
+          ],
+          "default": "Hàng hóa"
+        }
+      ]
+    },
+    {
+      "name": "StockMovement",
+      "label": "Phiếu nhập xuất",
+      "version": 1,
+      "title_field": "reference",
+      "fields": [
+        {
+          "name": "posting_date",
+          "label": "Ngày ghi nhận",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "direction",
+          "label": "Nghiệp vụ",
+          "field_type": "select",
+          "required": true,
+          "in_list_view": true,
+          "options": [
+            "Nhập",
+            "Xuất"
+          ],
+          "default": "Nhập"
+        },
+        {
+          "name": "warehouse",
+          "label": "Kho",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "Warehouse"
+        },
+        {
+          "name": "item",
+          "label": "Hàng hóa",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "Item"
+        },
+        {
+          "name": "quantity",
+          "label": "Số lượng",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "unit_price",
+          "label": "Đơn giá (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "amount",
+          "label": "Thành tiền (đ)",
+          "field_type": "decimal",
+          "required": false,
+          "in_list_view": true,
+          "read_only": true
+        },
+        {
+          "name": "reference",
+          "label": "Số chứng từ nguồn",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        }
+      ],
+      "is_submittable": true,
+      "naming_series": "STK-.YYYY.-.#####",
+      "formulas": [
+        {
+          "target": "amount",
+          "left": "quantity",
+          "operator": "multiply",
+          "right": "unit_price"
+        }
+      ],
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "quantity",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Số lượng phải lớn hơn 0."
+        },
+        {
+          "when": [
+            {
+              "field": "unit_price",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Đơn giá (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "amount",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Thành tiền (đ) không được âm."
+        }
+      ]
+    }
+  ]
+}

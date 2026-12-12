@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=erp-cargo-reg \
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl rclone \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin ovf \
     && mkdir -p /var/lib/ovf/blobs /app/modules \

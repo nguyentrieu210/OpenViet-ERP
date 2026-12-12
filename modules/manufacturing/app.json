@@ -1,0 +1,177 @@
+{
+  "id": "manufacturing",
+  "label": "Sản xuất",
+  "version": 1,
+  "dependencies": [
+    "inventory"
+  ],
+  "doctypes": [
+    {
+      "name": "MaterialRequirement",
+      "label": "Định mức nguyên liệu",
+      "version": 1,
+      "title_field": "product",
+      "fields": [
+        {
+          "name": "product",
+          "label": "Thành phẩm",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Item"
+        },
+        {
+          "name": "material",
+          "label": "Nguyên liệu",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Item"
+        },
+        {
+          "name": "consumption",
+          "label": "Lượng dùng cho một sản phẩm",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        }
+      ],
+      "unique_together": [
+        [
+          "product",
+          "material"
+        ]
+      ],
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "consumption",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Lượng dùng cho một sản phẩm phải lớn hơn 0."
+        }
+      ]
+    },
+    {
+      "name": "WorkOrder",
+      "label": "Lệnh sản xuất",
+      "version": 1,
+      "title_field": "item",
+      "fields": [
+        {
+          "name": "item",
+          "label": "Vật tư, hàng hóa",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Item"
+        },
+        {
+          "name": "warehouse",
+          "label": "Kho",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Warehouse"
+        },
+        {
+          "name": "due_date",
+          "label": "Hạn hoàn thành",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "planned",
+          "label": "Số lượng kế hoạch",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        }
+      ],
+      "is_submittable": true,
+      "naming_series": "WO-.YYYY.-.#####",
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "planned",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Số lượng kế hoạch phải lớn hơn 0."
+        }
+      ]
+    },
+    {
+      "name": "ProductionReceipt",
+      "label": "Báo cáo sản lượng",
+      "version": 1,
+      "title_field": "work_order",
+      "fields": [
+        {
+          "name": "work_order",
+          "label": "Lệnh sản xuất",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "WorkOrder"
+        },
+        {
+          "name": "posting_date",
+          "label": "Ngày sản xuất",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "output_qty",
+          "label": "Sản lượng đạt",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "reject_qty",
+          "label": "Số lượng lỗi",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true,
+          "default": "0"
+        }
+      ],
+      "is_submittable": true,
+      "naming_series": "PRD-.YYYY.-.#####",
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "output_qty",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Sản lượng đạt phải lớn hơn 0."
+        },
+        {
+          "when": [
+            {
+              "field": "reject_qty",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Số lượng lỗi không được âm."
+        }
+      ]
+    }
+  ]
+}

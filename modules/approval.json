@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "states": [
+    {
+      "name": "draft",
+      "label": "Bản nháp",
+      "doc_status": "draft",
+      "is_initial": true
+    },
+    {
+      "name": "pending_approval",
+      "label": "Chờ duyệt",
+      "doc_status": "draft"
+    },
+    {
+      "name": "approved",
+      "label": "Đã duyệt",
+      "doc_status": "submitted"
+    },
+    {
+      "name": "rejected",
+      "label": "Từ chối",
+      "doc_status": "draft"
+    },
+    {
+      "name": "cancelled",
+      "label": "Đã hủy",
+      "doc_status": "cancelled",
+      "is_terminal": true
+    }
+  ],
+  "transitions": [
+    {
+      "action": "request_approval",
+      "label": "Gửi duyệt",
+      "from_state": "draft",
+      "to_state": "pending_approval",
+      "allowed_roles": [
+        "editor",
+        "admin"
+      ]
+    },
+    {
+      "action": "approve",
+      "label": "Phê duyệt",
+      "from_state": "pending_approval",
+      "to_state": "approved",
+      "allowed_roles": [
+        "approver",
+        "admin"
+      ],
+      "forbid_creator": true
+    },
+    {
+      "action": "reject",
+      "label": "Từ chối",
+      "from_state": "pending_approval",
+      "to_state": "rejected",
+      "allowed_roles": [
+        "approver",
+        "admin"
+      ],
+      "forbid_creator": true,
+      "require_comment": true
+    },
+    {
+      "action": "reopen",
+      "label": "Mở lại nháp",
+      "from_state": "rejected",
+      "to_state": "draft",
+      "allowed_roles": [
+        "editor",
+        "admin"
+      ]
+    },
+    {
+      "action": "cancel",
+      "label": "Hủy chứng từ",
+      "from_state": "approved",
+      "to_state": "cancelled",
+      "allowed_roles": [
+        "approver",
+        "admin"
+      ],
+      "require_comment": true
+    }
+  ]
+}

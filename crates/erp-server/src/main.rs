@@ -1,4 +1,5 @@
 mod business_apps;
+mod inventory;
 mod gis_reference;
 mod office_signing;
 mod survey_expenses;
@@ -344,12 +345,16 @@ fn build_erp_router(
     limiter: RateLimiter,
 ) -> Router {
     let registry = fw_state.registry.clone();
+    let inventory_runtime = fw_state.documents.clone();
     // Disable the inner Framework quota. Apply one shared quota to the complete API.
     let mut router = build_router_with_rate_limit(fw_state, 0)
         .route_layer(middleware::from_fn_with_state(
             registry,
             business_apps::office_lifecycle,
         ));
+    if apps.contains(&BusinessApp::Inventory) {
+        router = router.merge(inventory::router(inventory_runtime));
+    }
     if apps.contains(&BusinessApp::DigitalOffice) {
         let routes = office_signing::router(signing, router.clone());
         router = router.merge(routes);
@@ -400,7 +405,7 @@ async fn init_runtimes(
         }
         return Ok(ErpRuntimes::default());
     };
-    let doc_authz = Arc::new(CedarAuthorizer::new()?);
+    let doc_authz = Arc::new(CedarAuthorizer::new()?.require_app_role("payroll", "payroll"));
     let acc_authz = Arc::new(AccountingAuthorizer::new()?);
     let (blobs, blob_backend) = init_blob_store()?;
     let mode = runtime_mode_from_env();
@@ -431,6 +436,7 @@ async fn init_runtimes(
         let documents = DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz.clone(), doc_store.clone())
+                    .with_required_workflows(business_apps::REQUIRE_WORKFLOW)
                     .with_blobs(blobs),
             ),
             verifier: verifier.clone(),
@@ -484,6 +490,7 @@ async fn init_runtimes(
         let documents = DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
+                    .with_required_workflows(business_apps::REQUIRE_WORKFLOW)
                     .with_blobs(blobs),
             ),
             verifier,
@@ -585,9 +592,9 @@ mod tests {
         let documents = DocumentRuntime {
             service: Arc::new(DocumentService::new(
                 registry.clone(),
-                Arc::new(CedarAuthorizer::new().unwrap()),
+                Arc::new(CedarAuthorizer::new().unwrap().require_app_role("payroll", "payroll")),
                 Arc::new(MemoryDocumentStore::new()),
-            )),
+            ).with_required_workflows(business_apps::REQUIRE_WORKFLOW)),
             verifier: Arc::new(verifier.clone()),
             backend: "memory",
             auth_mode: "hs256_dev",
@@ -630,6 +637,7 @@ mod tests {
     }
 
     mod digital_office;
+    mod operations;
 
     #[tokio::test]
     async fn office_only_does_not_mount_the_financial_apis() {

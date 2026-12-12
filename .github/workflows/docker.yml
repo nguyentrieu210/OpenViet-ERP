@@ -87,6 +87,30 @@ jobs:
           cache-from: type=gha,scope=erp-web
           cache-to: type=gha,scope=erp-web,mode=max
 
+      - name: Bundle isolated suite preview for staging
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'feature/openviet-suite-')
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$REVISION" HEAD
+          docker tag erp-api:ci "erp-api:preview-$REVISION"
+          docker tag erp-web:ci "erp-web:preview-$REVISION"
+          docker save "erp-api:preview-$REVISION" "erp-web:preview-$REVISION" | gzip -1 > "$RUNNER_TEMP/erp-preview.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum erp-preview.tar.gz > erp-preview.sha256
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'feature/openviet-suite-')
+        with:
+          name: erp-preview-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/erp-preview.tar.gz
+            ${{ runner.temp }}/erp-preview.sha256
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
       - name: Release this runner's BuildKit cache before PostGIS and OIDC
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         env:

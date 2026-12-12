@@ -54,7 +54,7 @@ async fn personal_ink_is_scoped_to_current_user_and_tenant() {
     );
 }
 
-async fn document_request(
+pub(super) async fn document_request(
     app: &Router,
     token: &str,
     method: Method,

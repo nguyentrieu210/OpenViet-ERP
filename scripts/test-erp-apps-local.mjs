@@ -15,6 +15,7 @@ const env = {
   OVF_AUTH_SECRET: randomBytes(48).toString('hex'),
 };
 if (process.argv.includes('--office-only')) env.ERP_APPS = 'digital-office';
+if (process.argv.includes('--suite')) env.ERP_APPS = 'accounting,people,attendance,expenses,gis-expenses,digital-office,payroll,inventory,crm,purchasing,sales,manufacturing,assets';
 const token = execFileSync(process.execPath, ['scripts/mint-dev-jwt.mjs',
   '11111111-1111-4111-8111-111111111111', 'office-test', 'admin', '300'], { env, encoding: 'utf8' }).trim();
 const options = { stdio: 'inherit', windowsHide: true };

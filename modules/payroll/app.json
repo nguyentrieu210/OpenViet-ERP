@@ -1,0 +1,208 @@
+{
+  "id": "payroll",
+  "label": "Tiền lương",
+  "version": 1,
+  "dependencies": [
+    "erp_core"
+  ],
+  "doctypes": [
+    {
+      "name": "PaySlip",
+      "label": "Phiếu lương",
+      "version": 1,
+      "title_field": "employee",
+      "fields": [
+        {
+          "name": "employee",
+          "label": "Nhân viên",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "erp_core.Employee"
+        },
+        {
+          "name": "period",
+          "label": "Ngày đầu kỳ",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "basis",
+          "label": "Đơn vị tính",
+          "field_type": "select",
+          "required": true,
+          "in_list_view": true,
+          "options": [
+            "Tháng",
+            "Ngày",
+            "Giờ",
+            "Sản phẩm"
+          ],
+          "default": "Tháng"
+        },
+        {
+          "name": "units",
+          "label": "Số đơn vị tính lương",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "rate",
+          "label": "Đơn giá (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "allowance",
+          "label": "Phụ cấp (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true,
+          "default": "0"
+        },
+        {
+          "name": "deduction",
+          "label": "Khấu trừ (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true,
+          "default": "0"
+        },
+        {
+          "name": "base",
+          "label": "Lương cơ bản (đ)",
+          "field_type": "decimal",
+          "required": false,
+          "in_list_view": true,
+          "read_only": true
+        },
+        {
+          "name": "gross",
+          "label": "Tổng thu nhập (đ)",
+          "field_type": "decimal",
+          "required": false,
+          "in_list_view": true,
+          "read_only": true
+        },
+        {
+          "name": "net",
+          "label": "Thực lĩnh (đ)",
+          "field_type": "decimal",
+          "required": false,
+          "in_list_view": true,
+          "read_only": true
+        }
+      ],
+      "is_submittable": true,
+      "naming_series": "PAY-.YYYY.-.#####",
+      "formulas": [
+        {
+          "target": "base",
+          "left": "units",
+          "operator": "multiply",
+          "right": "rate"
+        },
+        {
+          "target": "gross",
+          "left": "base",
+          "operator": "add",
+          "right": "allowance"
+        },
+        {
+          "target": "net",
+          "left": "gross",
+          "operator": "subtract",
+          "right": "deduction"
+        }
+      ],
+      "unique_together": [
+        [
+          "employee",
+          "period"
+        ]
+      ],
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "units",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Số đơn vị tính lương phải lớn hơn 0."
+        },
+        {
+          "when": [
+            {
+              "field": "rate",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Đơn giá (đ) phải lớn hơn 0."
+        },
+        {
+          "when": [
+            {
+              "field": "allowance",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Phụ cấp (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "deduction",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Khấu trừ (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "base",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Lương cơ bản (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "gross",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Tổng thu nhập (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "net",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Thực lĩnh (đ) không được âm."
+        }
+      ]
+    }
+  ]
+}
