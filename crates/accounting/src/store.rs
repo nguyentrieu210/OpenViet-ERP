@@ -225,7 +225,7 @@ impl PgAccountingStore {
         Ok(())
     }
 
-    async fn scoped(&self, tenant_id: Uuid) -> Result<Transaction<'_, Postgres>> {
+    pub(crate) async fn scoped(&self, tenant_id: Uuid) -> Result<Transaction<'_, Postgres>> {
         let mut tx = self.pool.begin().await?;
         Self::set_tenant(&mut tx, tenant_id).await?;
         Ok(tx)
@@ -333,6 +333,185 @@ impl PgAccountingStore {
         })
     }
 
+    pub(crate) async fn create_journal_draft_in_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        params: CreateJournalDraftParams,
+    ) -> Result<JournalEntry> {
+        if let Some(ref key) = params.idempotency_key {
+            let existing: Option<PgJournalRow> = sqlx::query_as(
+                "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
+                 FROM ovf_acc.journal_entry
+                 WHERE tenant_id=$1 AND company_code=$2 AND idempotency_key=$3
+                 FOR UPDATE",
+            )
+            .bind(params.tenant_id)
+            .bind(&params.company_code)
+            .bind(key)
+            .fetch_optional(&mut **tx)
+            .await?;
+            if let Some(row) = existing {
+                let hydrated = Self::hydrate_journal(tx, row).await?;
+                if hydrated.created_by == params.actor_id
+                    && hydrated.memo == params.memo
+                    && hydrated.lines == params.lines
+                {
+                    return Ok(hydrated);
+                }
+                return Err(AccountingError::Conflict(
+                    "idempotency key already used with different journal payload".into(),
+                ));
+            }
+        }
+
+        Self::validate_accounts_tx(
+            tx,
+            params.tenant_id,
+            &params.company_code,
+            &params.currency,
+            &params.lines,
+        )
+        .await?;
+
+        let id = Uuid::new_v4();
+        let row: PgJournalRow = sqlx::query_as(
+            "INSERT INTO ovf_acc.journal_entry (tenant_id, id, company_code, posting_date, currency, memo, status, version, idempotency_key, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, 'draft', 1, $7, $8)
+             RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
+        )
+        .bind(params.tenant_id)
+        .bind(id)
+        .bind(&params.company_code)
+        .bind(params.posting_date)
+        .bind(&params.currency)
+        .bind(&params.memo)
+        .bind(&params.idempotency_key)
+        .bind(&params.actor_id)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        for line in &params.lines {
+            sqlx::query(
+                "INSERT INTO ovf_acc.journal_line (tenant_id, journal_id, line_no, company_code, account_code, debit, credit, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(params.tenant_id)
+            .bind(id)
+            .bind(line.line_no)
+            .bind(&params.company_code)
+            .bind(&line.account_code)
+            .bind(line.debit)
+            .bind(line.credit)
+            .bind(&line.description)
+            .execute(&mut **tx)
+            .await?;
+        }
+
+        Self::hydrate_journal(tx, row).await
+    }
+
+    pub(crate) async fn post_journal_in_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        params: PostJournalParams,
+    ) -> Result<JournalEntry> {
+        let row: Option<PgJournalRow> = sqlx::query_as(
+            "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
+             FROM ovf_acc.journal_entry
+             WHERE tenant_id=$1 AND company_code=$2 AND id=$3
+             FOR UPDATE",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.company_code)
+        .bind(params.journal_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(row) = row else {
+            return Err(AccountingError::NotFound);
+        };
+        let current = Self::hydrate_journal(tx, row).await?;
+        if current.status != JournalStatus::Draft {
+            return Err(AccountingError::Conflict(
+                "only draft journal entries can be posted".into(),
+            ));
+        }
+        if current.version != params.expected_version {
+            return Err(AccountingError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, current.version
+            )));
+        }
+
+        Self::validate_accounts_tx(
+            tx,
+            params.tenant_id,
+            &params.company_code,
+            &current.currency,
+            &current.lines,
+        )
+        .await?;
+
+        let entry_no = Self::allocate_entry_no(
+            tx,
+            params.tenant_id,
+            &params.company_code,
+            current.posting_date,
+        )
+        .await?;
+
+        let updated: PgJournalRow = sqlx::query_as(
+            "UPDATE ovf_acc.journal_entry
+             SET status='posted', entry_no=$4, version=version+1, posted_by=$5, posted_at=now()
+             WHERE tenant_id=$1 AND company_code=$2 AND id=$3
+             RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.company_code)
+        .bind(params.journal_id)
+        .bind(&entry_no)
+        .bind(&params.actor_id)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        for line in &current.lines {
+            sqlx::query(
+                "INSERT INTO ovf_acc.gl_entry (tenant_id, id, company_code, journal_id, entry_no, line_no, posting_date, account_code, currency, debit, credit, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            )
+            .bind(params.tenant_id)
+            .bind(Uuid::new_v4())
+            .bind(&params.company_code)
+            .bind(current.id)
+            .bind(&entry_no)
+            .bind(line.line_no)
+            .bind(current.posting_date)
+            .bind(&line.account_code)
+            .bind(&current.currency)
+            .bind(line.debit)
+            .bind(line.credit)
+            .bind(&line.description)
+            .execute(&mut **tx)
+            .await?;
+        }
+
+        sqlx::query(
+            "INSERT INTO ovf_acc.outbox (tenant_id, id, journal_id, event_type, payload)
+             VALUES ($1, $2, $3, 'accounting.journal_posted', $4)",
+        )
+        .bind(params.tenant_id)
+        .bind(Uuid::new_v4())
+        .bind(current.id)
+        .bind(json!({
+            "tenant_id": params.tenant_id,
+            "company_code": params.company_code,
+            "journal_id": current.id,
+            "entry_no": entry_no,
+            "posted_by": params.actor_id,
+        }))
+        .execute(&mut **tx)
+        .await?;
+
+        Self::hydrate_journal(tx, updated).await
+    }
+
     async fn validate_accounts_tx(
         tx: &mut Transaction<'_, Postgres>,
         tenant_id: Uuid,
@@ -419,77 +598,7 @@ impl AccountingStore for PgAccountingStore {
 
     async fn create_journal_draft(&self, params: CreateJournalDraftParams) -> Result<JournalEntry> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        if let Some(ref key) = params.idempotency_key {
-            let existing: Option<PgJournalRow> = sqlx::query_as(
-                "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
-                 FROM ovf_acc.journal_entry
-                 WHERE tenant_id=$1 AND company_code=$2 AND idempotency_key=$3
-                 FOR UPDATE",
-            )
-            .bind(params.tenant_id)
-            .bind(&params.company_code)
-            .bind(key)
-            .fetch_optional(&mut *tx)
-            .await?;
-            if let Some(row) = existing {
-                let hydrated = Self::hydrate_journal(&mut tx, row).await?;
-                if hydrated.created_by == params.actor_id
-                    && hydrated.memo == params.memo
-                    && hydrated.lines == params.lines
-                {
-                    tx.commit().await?;
-                    return Ok(hydrated);
-                }
-                return Err(AccountingError::Conflict(
-                    "idempotency key already used with different journal payload".into(),
-                ));
-            }
-        }
-
-        Self::validate_accounts_tx(
-            &mut tx,
-            params.tenant_id,
-            &params.company_code,
-            &params.currency,
-            &params.lines,
-        )
-        .await?;
-
-        let id = Uuid::new_v4();
-        let row: PgJournalRow = sqlx::query_as(
-            "INSERT INTO ovf_acc.journal_entry (tenant_id, id, company_code, posting_date, currency, memo, status, version, idempotency_key, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, 'draft', 1, $7, $8)
-             RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
-        )
-        .bind(params.tenant_id)
-        .bind(id)
-        .bind(&params.company_code)
-        .bind(params.posting_date)
-        .bind(&params.currency)
-        .bind(&params.memo)
-        .bind(&params.idempotency_key)
-        .bind(&params.actor_id)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        for line in &params.lines {
-            sqlx::query(
-                "INSERT INTO ovf_acc.journal_line (tenant_id, journal_id, line_no, company_code, account_code, debit, credit, description)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-            )
-            .bind(params.tenant_id)
-            .bind(id)
-            .bind(line.line_no)
-            .bind(&params.company_code)
-            .bind(&line.account_code)
-            .bind(line.debit)
-            .bind(line.credit)
-            .bind(&line.description)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        let entry = Self::hydrate_journal(&mut tx, row).await?;
+        let entry = Self::create_journal_draft_in_tx(&mut tx, params).await?;
         tx.commit().await?;
         Ok(entry)
     }
@@ -546,105 +655,9 @@ impl AccountingStore for PgAccountingStore {
 
     async fn post_journal(&self, params: PostJournalParams) -> Result<JournalEntry> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        let row: Option<PgJournalRow> = sqlx::query_as(
-            "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
-             FROM ovf_acc.journal_entry
-             WHERE tenant_id=$1 AND company_code=$2 AND id=$3
-             FOR UPDATE",
-        )
-        .bind(params.tenant_id)
-        .bind(&params.company_code)
-        .bind(params.journal_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(row) = row else {
-            return Err(AccountingError::NotFound);
-        };
-        let current = Self::hydrate_journal(&mut tx, row).await?;
-        if current.status != JournalStatus::Draft {
-            return Err(AccountingError::Conflict(
-                "only draft journal entries can be posted".into(),
-            ));
-        }
-        if current.version != params.expected_version {
-            return Err(AccountingError::Conflict(format!(
-                "version conflict: expected {}, current {}",
-                params.expected_version, current.version
-            )));
-        }
-
-        Self::validate_accounts_tx(
-            &mut tx,
-            params.tenant_id,
-            &params.company_code,
-            &current.currency,
-            &current.lines,
-        )
-        .await?;
-
-        let entry_no = Self::allocate_entry_no(
-            &mut tx,
-            params.tenant_id,
-            &params.company_code,
-            current.posting_date,
-        )
-        .await?;
-
-        let updated: PgJournalRow = sqlx::query_as(
-            "UPDATE ovf_acc.journal_entry
-             SET status='posted', entry_no=$4, version=version+1, posted_by=$5, posted_at=now()
-             WHERE tenant_id=$1 AND company_code=$2 AND id=$3
-             RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
-        )
-        .bind(params.tenant_id)
-        .bind(&params.company_code)
-        .bind(params.journal_id)
-        .bind(&entry_no)
-        .bind(&params.actor_id)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        for line in &current.lines {
-            sqlx::query(
-                "INSERT INTO ovf_acc.gl_entry (tenant_id, id, company_code, journal_id, entry_no, line_no, posting_date, account_code, currency, debit, credit, description)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-            )
-            .bind(params.tenant_id)
-            .bind(Uuid::new_v4())
-            .bind(&params.company_code)
-            .bind(current.id)
-            .bind(&entry_no)
-            .bind(line.line_no)
-            .bind(current.posting_date)
-            .bind(&line.account_code)
-            .bind(&current.currency)
-            .bind(line.debit)
-            .bind(line.credit)
-            .bind(&line.description)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        sqlx::query(
-            "INSERT INTO ovf_acc.outbox (tenant_id, id, journal_id, event_type, payload)
-             VALUES ($1, $2, $3, 'accounting.journal_posted', $4)",
-        )
-        .bind(params.tenant_id)
-        .bind(Uuid::new_v4())
-        .bind(current.id)
-        .bind(json!({
-            "tenant_id": params.tenant_id,
-            "company_code": params.company_code,
-            "journal_id": current.id,
-            "entry_no": entry_no,
-            "posted_by": params.actor_id,
-        }))
-        .execute(&mut *tx)
-        .await?;
-
-        let hydrated = Self::hydrate_journal(&mut tx, updated).await?;
+        let entry = Self::post_journal_in_tx(&mut tx, params).await?;
         tx.commit().await?;
-        Ok(hydrated)
+        Ok(entry)
     }
 
     async fn reverse_journal(

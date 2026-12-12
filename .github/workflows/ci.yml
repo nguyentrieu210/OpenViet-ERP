@@ -55,6 +55,64 @@ jobs:
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_erp
         run: cargo test -p ovf-accounting --test postgres_rls -- --ignored
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build ERP API for isolated survey settlement
+        run: cargo build -p ovf-erp-server
+      - name: Accept ERP survey settlement with live PostgreSQL
+        env:
+          DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_erp
+          OVF_AUTO_MIGRATE: '1'
+          OVF_BIND_ADDR: 127.0.0.1:18092
+          OVF_ENV: development
+          OVF_STAGING_URL: http://127.0.0.1:18092
+          ERP_GIS_ORIGIN: https://gis.example.org
+          ERP_GIS_PROJECTS: '[{"tenant_id":"11111111-1111-4111-8111-111111111111","project":{"reference":{"version":1,"organization_id":"33333333-3333-4333-8333-333333333333","project_id":"44444444-4444-4444-8444-444444444444"},"label":"Survey fixture"}}]'
+          ERP_SURVEY_OVERVIEW_POINTS: '[{"tenant_id":"11111111-1111-4111-8111-111111111111","organization_id":"33333333-3333-4333-8333-333333333333","project_id":"44444444-4444-4444-8444-444444444444","longitude":106.0,"latitude":10.0}]'
+        run: |
+          export OVF_AUTH_SECRET="$(openssl rand -hex 32)"
+          export ERP_SURVEY_COMPLETION_HMAC_KEY="$(openssl rand -hex 32)"
+          target/debug/ovf-erp-server > "$RUNNER_TEMP/erp-survey.log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            result=$?
+            trap - EXIT
+            kill "$server_pid" 2>/dev/null || true
+            if [ "$result" -ne 0 ]; then cat "$RUNNER_TEMP/erp-survey.log"; fi
+            exit "$result"
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS "$OVF_STAGING_URL/api/health" >/dev/null 2>&1; then break; fi
+            kill -0 "$server_pid"
+            sleep 1
+          done
+          curl -fsS "$OVF_STAGING_URL/api/health" >/dev/null
+          node scripts/survey-expense-postgres-uat.mjs
+          PGOPTIONS="-c app.tenant_id=11111111-1111-4111-8111-111111111111" psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            orphan_count bigint;
+          BEGIN
+            IF (SELECT count(*) FROM ovf_acc.survey_expense) <> 1
+                OR (SELECT count(*) FROM ovf_acc.survey_event_receipt) <> 2
+                OR (SELECT count(*) FROM ovf_acc.survey_expense_action) <> 3 THEN
+              RAISE EXCEPTION 'incorrect durable survey or approval counts';
+            END IF;
+            SELECT count(*) INTO orphan_count FROM ovf_acc.survey_expense s
+              JOIN ovf_acc.outbox o ON o.tenant_id=s.tenant_id AND o.journal_id=s.journal_id
+              WHERE o.event_type='accounting.journal_posted';
+            IF orphan_count <> 1 THEN RAISE EXCEPTION 'expected exactly one survey journal post event'; END IF;
+            PERFORM set_config('app.tenant_id','22222222-2222-4222-8222-222222222222',true);
+            IF EXISTS (SELECT FROM ovf_acc.survey_expense)
+               OR EXISTS (SELECT FROM ovf_acc.survey_event_receipt)
+               OR EXISTS (SELECT FROM ovf_acc.survey_expense_action) THEN
+              RAISE EXCEPTION 'cross-tenant survey RLS read';
+            END IF;
+            RAISE NOTICE 'PASS: durable survey receipts and audit, one accounting outbox record, and forced tenant RLS';
+          END $$;
+          SQL
 
   web:
     name: ERP Web Typecheck & Build
