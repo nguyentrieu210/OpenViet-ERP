@@ -77,8 +77,13 @@ jobs:
           cache-on-failure: true
       - name: Prepare native dependencies
         run: |
-          sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install --no-install-recommends -y libgdal-dev gdal-bin
+          # GDAL comes from Ubuntu. Do not depend on unrelated vendor feeds.
+          ubuntu=/etc/apt/sources.list.d/ubuntu.sources
+          if [ ! -s "$ubuntu" ]; then ubuntu=/etc/apt/sources.list; fi
+          test -s "$ubuntu"
+          apt_opts=(-o "Dir::Etc::sourcelist=$ubuntu" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install --no-install-recommends -y libgdal-dev gdal-bin
           sudo apt-get clean
           df -h /
       - name: Build the GIS test service, relay and migration runner
