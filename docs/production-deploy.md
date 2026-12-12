@@ -14,7 +14,7 @@ Verify health:
 curl -fsS http://127.0.0.1:8089/api/health
 ```
 
-For production deployments, remove `OVF_AUTH_SECRET` and configure `OVF_OIDC_JWKS_URL`, `OVF_OIDC_ISSUER`, and `OVF_OIDC_AUDIENCE`.
+For production deployments, remove `OVF_AUTH_SECRET` and configure the issuer, audience, JWKS and browser PKCE options in the [Framework 1.3 and Rauthy guide](./framework13-rauthy-upgrade.md).
 
 The ERP document and accounting stores use the Framework production configuration check. Production rejects an in-memory document store, development JWTs without the explicit staging override, and an in-memory blob store with PostgreSQL. One `OVF_RATE_LIMIT_PER_MIN` quota applies across Framework document APIs and ERP extension routes. The health route remains available for probes.
 

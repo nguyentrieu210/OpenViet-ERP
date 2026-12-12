@@ -66,7 +66,7 @@ impl AccountingAuthorizer {
             json!({
                 "actor_tenant": actor.tenant_id().to_string(),
                 "resource_tenant": resource_tenant.to_string(),
-                "roles": actor.role_names(),
+                "roles": actor.capability_role_names(),
                 "company_code": company_code,
                 "action_name": action.as_str(),
             }),
