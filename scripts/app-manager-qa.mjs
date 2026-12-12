@@ -1,7 +1,8 @@
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {writeFile} from 'node:fs/promises';
+import {readFile,copyFile} from 'node:fs/promises';
+import {setTimeout as sleep} from 'node:timers/promises';
 import {join} from 'node:path';
 import {prepare,load,reconcile} from '../.qa-framework/scripts/service-apps.mjs';
 const root=join(process.env.RUNNER_TEMP,'erp-test');
@@ -17,16 +18,42 @@ const config={oidc:{issuer,jwks:issuer+'/jwks',authorize:issuer+'/authorize',tok
     openviet_gis:{client:'openvietgis',port:29410+i,setupPort:29420+i,origin:'https://gis'+i+'.example.test',secret:randomBytes(32).toString('hex')}}))};
 await prepare(config,root);
 const [a,b]=await load(root);
+await copyFile(join(root,'public/bindings.json'),join(root,'bindings.json'));
+const api='http://127.0.0.1:18487';
+const env={...process.env,OVF_DEV_MEMORY_STORE:'1',OVF_ENV:'development',
+  OVF_AUTH_SECRET:randomBytes(40).toString('hex'),OVF_BIND_ADDR:'127.0.0.1:18487',
+  OVF_MARKETPLACE_DIR:join(root,'public/packages'),OVF_MARKETPLACE_TRUST_FILE:join(root,'public/publishers.json'),
+  OVF_SERVICE_APPS_DIR:root};
+const bin='.qa-framework/target/debug/';
+const tokens=new Map([a,b].map((entry,i)=>[entry,execFileSync(bin+'ovf-cli',
+  ['mint-token',config.tenants[i].id,'alice','admin'],{encoding:'utf8',env}).trim()]));
+const server=spawn(bin+'ovf-server',[],{stdio:'inherit',env});
+async function wait(check) {
+  for(let attempt=0;attempt<80;attempt++){
+    if(server.exitCode!==null)throw Error('Framework exited');
+    if(await check())return;
+    await sleep(200);
+  }
+  throw Error('Framework did not converge');
+}
 async function set(entry,enabled) {
-  const renew=()=>writeFile(join(root,'desired',entry.key),JSON.stringify({issued_at:Math.floor(Date.now()/1000),enabled,digest:entry.digest}));
-  await renew();const timer=setInterval(renew,5000);
+  const headers={Authorization:'Bearer '+tokens.get(entry),'Content-Type':'application/json'};
+  const result=await fetch(api+(enabled?'/api/marketplace/install':'/api/admin/apps/'+entry.id),{
+    headers,method:enabled?'POST':'DELETE',body:enabled?JSON.stringify({app_id:entry.id,version:1,digest:entry.digest,accept_capabilities:['metadata']}):undefined});
+  assert(result.ok,'Framework install/disable failed '+result.status);
+  await wait(async()=>JSON.parse(await readFile(join(root,'desired',entry.key),'utf8')).enabled===enabled);
   try { await reconcile(entry); } catch(e) {
     for(const name of ['api','web','postgres']){
-      const id='ovsvc'+entry.key.replaceAll('-','')+'-'+name+'-1';
+      const id='ovsvc'+entry.scope+entry.key.replaceAll('-','')+'-'+name+'-1';
       try{console.log(name,docker('inspect',id,'--format','{{.State.Status}} {{.State.ExitCode}}'));}catch{}
     }
     throw e;
-  } finally { clearInterval(timer); }
+  }
+  const rows=await (await fetch(api+'/api/marketplace/service-apps',{headers})).json();
+  const row=rows.find(item=>item.app_id===entry.id);
+  assert.equal(row.enabled,enabled);
+  assert.equal(row.status,enabled?'ready':'stopped');
+  assert.equal(row.origin,enabled?config.tenants[entry===a?0:1].openviet_erp.origin:null);
   if(enabled) {
     const host='http://127.0.0.1:'+entry.port;
     const info=await (await fetch(host+'/api/health')).json();
@@ -40,6 +67,9 @@ async function set(entry,enabled) {
     console.log('PASS stopped',entry.port);
   }
 }
-await set(a,true);await set(b,true);await set(a,false);
-assert.equal((await fetch('http://127.0.0.1:'+b.port+'/api/health')).status,200);
-await set(a,true);await set(b,false);await set(a,false);
+try {
+  await wait(async()=>readFile(join(root,'desired',b.key)).then(()=>true,()=>false));
+  await set(a,true);await set(b,true);await set(a,false);
+  assert.equal((await fetch('http://127.0.0.1:'+b.port+'/api/health')).status,200);
+  await set(a,true);await set(b,false);await set(a,false);
+} finally {server.kill();}
