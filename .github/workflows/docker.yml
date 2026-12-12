@@ -14,7 +14,7 @@ permissions:
 
 env:
   ERP_GIS_BROWSER_ORIGIN: https://127.0.0.1:44174
-  ERP_GIS_BROWSER_SHA: dc6efbfa1339e6892244d3ead706dbd956db100f
+  ERP_GIS_BROWSER_SHA: e04b48a8b9a53bd893a44219ca93f4c5e4204f75
 
 jobs:
   docker:
@@ -25,6 +25,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Verify the ERP and GIS main revisions under acceptance
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/test/gis-erp-merged-main-20261212
+          erp_main=42464834bda37c36d12ea78f591eb3ea7aa3aa63
+          test "$(git rev-parse HEAD^)" = "$erp_main"
+          git diff --exit-code "$erp_main" HEAD -- . ':(exclude).github/workflows/docker.yml' ':(exclude)scripts/support/gis-real-stage.mjs'
+          printf 'PASS: ERP application source matches merged main %s; expected GIS main %s\n' "$erp_main" "$ERP_GIS_BROWSER_SHA"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -107,6 +117,7 @@ jobs:
           VITE_OVG_ERP_ORIGIN: ${{ env.ERP_GIS_BROWSER_ORIGIN }}
         run: |
           test "$(git rev-parse HEAD)" = "$ERP_GIS_BROWSER_SHA"
+          printf 'PASS: exact merged GIS main checked out at %s\n' "$ERP_GIS_BROWSER_SHA"
           pnpm install --frozen-lockfile
           pnpm build:web
           pnpm exec playwright install --with-deps chromium

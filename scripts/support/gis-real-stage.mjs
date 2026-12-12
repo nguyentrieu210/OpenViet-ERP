@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-export const GIS_SOURCE_SHA = 'dc6efbfa1339e6892244d3ead706dbd956db100f';
+export const GIS_SOURCE_SHA = 'e04b48a8b9a53bd893a44219ca93f4c5e4204f75';
 const API = 'http://127.0.0.1:44176';
 const BROWSER_ALIAS = 'https://gis.openviet.test';
 const OWNER_DATABASE = 'postgresql://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test';
