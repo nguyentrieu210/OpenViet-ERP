@@ -14,7 +14,7 @@ permissions:
 
 env:
   ERP_GIS_BROWSER_ORIGIN: https://127.0.0.1:44174
-  ERP_GIS_BROWSER_SHA: 17d6aabd10a149debe6948a1534159360f0047e7
+  ERP_GIS_BROWSER_SHA: fbdd38ec432a6a2d1d4a3a0bd1cd649d179139bd
 
 jobs:
   docker:
@@ -161,7 +161,7 @@ jobs:
         run: node scripts/gis-erp-oidc-uat.mjs rauthy
 
       - name: Check out the exact pre-upgrade ERP runtime
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/openviet-unified-ui' }}
         uses: actions/checkout@v4
         with:
           ref: 42464834bda37c36d12ea78f591eb3ea7aa3aa63
@@ -169,7 +169,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the pre-upgrade ERP image
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/openviet-unified-ui' }}
         uses: docker/build-push-action@v6
         with:
           context: .qa-erp-legacy
@@ -180,7 +180,7 @@ jobs:
           cache-from: type=gha,scope=erp-api
 
       - name: Prove upgrade and rollback with a previous ERP PostgreSQL archive
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/openviet-unified-ui' }}
         env:
           ERP_UPGRADE_FROM_IMAGE: erp-api:legacy-ci
         run: |
@@ -188,7 +188,7 @@ jobs:
           bash scripts/test-accounting-staging.sh
 
       - name: Package qualified ERP images for isolated staging
-        if: ${{ github.repository == 'nguyentrieu210/OpenViet-ERP' && github.event_name == 'pull_request' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' }}
+        if: ${{ github.repository == 'nguyentrieu210/OpenViet-ERP' && github.event_name == 'pull_request' && github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/openviet-unified-ui' }}
         id: qualified
         env:
           CANDIDATE: ${{ github.event.pull_request.head.sha }}
@@ -249,7 +249,7 @@ jobs:
   staging-delivery:
     name: Deliver qualified ERP images to a private staging draft
     needs: docker
-    if: ${{ github.repository == 'nguyentrieu210/OpenViet-ERP' && github.event_name == 'pull_request' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/erp-rauthy-framework13-20261212' && needs.docker.outputs.candidate == github.event.pull_request.head.sha }}
+    if: ${{ github.repository == 'nguyentrieu210/OpenViet-ERP' && github.event_name == 'pull_request' && github.event.pull_request.number == 4 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/openviet-unified-ui' && needs.docker.outputs.candidate == github.event.pull_request.head.sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -324,10 +324,9 @@ export function AccountingPanel() {
     <div className="panel">
       <div className="panel-header">
         <div>
-          <h1 className="panel-h1">Kế toán & Sổ cái (SPEC 009 / 010)</h1>
+          <h1 className="panel-h1">Kế toán & Sổ cái</h1>
           <p className="panel-subtitle">
-            Bút toán kép cân bằng Nợ = Có bằng số thập phân chính xác, sổ cái bất biến và đảo bút
-            toán (Reversal) theo công ty.
+            Chọn công ty để quản lý tài khoản, ghi bút toán và đối chiếu sổ cái.
           </p>
         </div>
         <div className="list-filters no-print">
@@ -354,11 +353,11 @@ export function AccountingPanel() {
       {!canUse ? (
         <Alert
           type="info"
-          content="Cần bật Document/Accounting Engine và đăng nhập bằng Bearer JWT (OIDC JWKS hoặc HS256 dev) để sử dụng phân hệ Kế toán."
+          content="Đăng nhập để sử dụng kế toán. Nếu tính năng chưa được bật, hãy liên hệ quản trị viên."
           action={
             health?.documents_enabled ? (
               <Button size="mini" type="primary" onClick={openSessionDialog}>
-                Đăng nhập JWT
+                Đăng nhập
               </Button>
             ) : undefined
           }

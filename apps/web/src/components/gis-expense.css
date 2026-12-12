@@ -1,0 +1,26 @@
+.erp-project-form {
+  display: grid;
+  gap: 16px;
+  max-width: 760px;
+  padding: 20px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--wb-radius);
+  overflow-wrap: anywhere;
+}
+.erp-project-form .form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.erp-project-form label { display: grid; gap: 7px; font-weight: 600; min-width: 0; }
+.erp-project-form .control { width: 100%; min-width: 0; font-weight: 400; min-height: 36px; }
+.erp-project-form a { color: var(--brand-accent); font-weight: 600; }
+.erp-project-form p { color: var(--text-muted); margin: 0; line-height: 1.6; }
+.erp-project-form > *, .erp-project-form .panel-actions { min-width: 0; }
+@container wb-panel (max-width: 530px) {
+  .erp-project-form { padding: 12px; }
+  .erp-project-form .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .erp-project-form :is(button,select) { min-height: 44px; }
+}
