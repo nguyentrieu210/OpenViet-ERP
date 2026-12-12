@@ -15,6 +15,7 @@ jobs:
       - name: Use identical provider setup before starting any ERP services
         run: |
           set -euo pipefail
+          npm install --ignore-scripts --no-audit --no-fund --prefix scripts/support playwright-core@1.56.1
           sed '/^  const env = {/,$d' scripts/support/erp-gis-oidc-stage.mjs >scripts/support/probe.mjs
           cat >>scripts/support/probe.mjs <<'JS'
             const service=await startRauthyProvider({ directory, gisOrigin, erpOrigin, gisClientSecret, identities });
@@ -33,7 +34,45 @@ jobs:
                   throw Error('Provider exited');
                 }
                 const doc=await getTrustedJson(oidc.discoveryUrl,ca).catch(()=>null);
-                if(doc){assert.equal(doc.issuer,oidc.issuer);assert.equal(doc.jwks_uri,oidc.jwksUrl);const jwks=await getTrustedJson(doc.jwks_uri,ca);assert(jwks.keys.length>0); console.log('PASS Rauthy discovery and verified JWKS');return}
+                if(doc){assert.equal(doc.issuer,oidc.issuer);assert.equal(doc.jwks_uri,oidc.jwksUrl);const jwks=await getTrustedJson(doc.jwks_uri,ca);assert(jwks.keys.length>0); console.log('PASS Rauthy discovery and verified JWKS');
+                  const {chromium}=await import('playwright-core');
+                  const {createHash}=await import('node:crypto');
+                  const {createServer:tlsServer}=await import('node:https');
+                  const https=tlsServer({key:await readFile(join(directory,'tls.key')),cert:await readFile(join(directory,'tls.crt'))},(_,res)=>{res.end('QA callback')});
+                  await once(https.listen(44174,'127.0.0.1'),'listening');
+                  const browser=await chromium.launch({channel:'chrome'});
+                  try{
+                    for(const u of identities){
+                      const context=await browser.newContext({ignoreHTTPSErrors:true});
+                      const page=await context.newPage();
+                      const state=secret();
+                      const verifier=randomBytes(48).toString('base64url');
+                      const query=new URLSearchParams({client_id:'openviet-erp',redirect_uri:erpOrigin+'/',scope:oidc.scopes,response_type:'code',state,nonce:secret(),code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')});
+                      await page.goto(doc.authorization_endpoint+'?'+query);
+                      const email=page.locator('input[type="email"],input[name="email"]').first();
+                      const password=page.locator('input[type=password]').first();
+                      await email.fill(u.email);
+                      if(!await password.isVisible())await email.press('Enter');
+                      await password.fill(u.password);await password.press('Enter');
+                      await page.waitForURL(erpOrigin+'/**');
+                      const p=new URL(page.url()).searchParams;
+                      assert(p.get('state')===state && p.has('code'));
+                      const result=await page.evaluate(async ({endpoint,verifier,redirect})=>{
+                        const code=new URL(location.href).searchParams.get('code');
+                        const r=await fetch(endpoint,{method:'POST',body:new URLSearchParams({client_id:'openviet-erp',redirect_uri:redirect,code,grant_type:'authorization_code',code_verifier:verifier})});
+                        return await r.json();
+                      },{endpoint:doc.token_endpoint,verifier,redirect:erpOrigin+'/'});
+                      assert(result.access_token && result.id_token);
+                      const payload=JSON.parse(Buffer.from(result.access_token.split('.')[1],'base64url').toString());
+                      assert(payload.typ==='Bearer' && payload.iss===oidc.issuer && [payload.aud].flat().includes('openviet-erp'));
+                      assert(payload.sub===u.subject);
+                      assert(payload.roles.includes(u.erpRole));
+                      assert(payload.custom?.tenant_id===(u.tenant??undefined));
+                      console.log('PASS real PKCE and mapped claims',u.username);
+                      await context.close();
+                    }
+                  }catch(e){console.error('Provider probe error',e.name);throw Error('Browser grant failed')}finally{await browser.close();https.close()}
+                  return}
                 await delay(1000);
               }
               throw Error('Discovery timeout');
