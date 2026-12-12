@@ -213,7 +213,9 @@ try {
   const referencePath = `/api/erp/expense-claims/${draft.id}/gis-reference`;
   const readLink = () => erpRequest(ownerContext, 'GET', referencePath, 200, ownerBearer);
   await erpRequest(ownerContext, 'GET', referencePath, 401);
-  assert.equal((await readLink()).linked, null);
+  const initialReference = await readLink();
+  assert.equal(initialReference.linked, null);
+  assert.equal(initialReference.can_attach, true, 'The owner can attach to the clean ERP draft');
   if (provider === 'rauthy') {
     const editorContext = await newContext(browser, stage);
     const editorPage = await editorContext.newPage();
@@ -243,8 +245,16 @@ try {
   const claimPicker = erpPage.getByLabel(/Phiếu đề nghị thanh toán/);
   const projectPicker = erpPage.getByLabel(/Dự án GIS/);
   await expect(claimPicker).toHaveValue('');
-  await claimPicker.selectOption(draft.id);
-  await expect(projectPicker).toHaveValue(organizationId + '/' + projectId);
+  await expect(claimPicker).toBeEnabled({ timeout: 20_000 });
+  const [browserReference] = await Promise.all([
+    erpPage.waitForResponse(response => response.url() === erpOrigin + referencePath && response.request().method() === 'GET', { timeout: 25_000 }),
+    claimPicker.selectOption(draft.id),
+  ]);
+  assert.equal(browserReference.status(), 200, 'The selected draft reference request succeeded in the ERP browser');
+  const browserView = await browserReference.json();
+  assert.equal(browserView.can_attach, true, 'The selected draft offers its authorized GIS mapping');
+  assert.deepEqual(browserView.project_options, [stage.mapped]);
+  await expect(projectPicker).toHaveValue(organizationId + '/' + projectId, { timeout: 20_000 });
   assert.deepEqual(browserWrites, []);
 
   const confirmation = `Gắn tham chiếu "${projectLabel}" cho phiếu đã chọn?`;
