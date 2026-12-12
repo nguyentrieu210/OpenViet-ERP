@@ -1,0 +1,223 @@
+{
+  "id": "sales",
+  "label": "Bán hàng",
+  "version": 1,
+  "dependencies": [
+    "inventory",
+    "crm"
+  ],
+  "doctypes": [
+    {
+      "name": "Quotation",
+      "label": "Báo giá",
+      "version": 1,
+      "title_field": "customer",
+      "fields": [
+        {
+          "name": "customer",
+          "label": "Khách hàng",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "crm.Customer"
+        },
+        {
+          "name": "item",
+          "label": "Vật tư, hàng hóa",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Item"
+        },
+        {
+          "name": "valid_until",
+          "label": "Hiệu lực đến",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "quantity",
+          "label": "Số lượng",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "unit_price",
+          "label": "Đơn giá (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "amount",
+          "label": "Thành tiền (đ)",
+          "field_type": "decimal",
+          "required": false,
+          "in_list_view": true,
+          "read_only": true
+        }
+      ],
+      "is_submittable": true,
+      "naming_series": "QT-.YYYY.-.#####",
+      "formulas": [
+        {
+          "target": "amount",
+          "left": "quantity",
+          "operator": "multiply",
+          "right": "unit_price"
+        }
+      ],
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "quantity",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Số lượng phải lớn hơn 0."
+        },
+        {
+          "when": [
+            {
+              "field": "unit_price",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Đơn giá (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "amount",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Thành tiền (đ) không được âm."
+        }
+      ]
+    },
+    {
+      "name": "SalesOrder",
+      "label": "Đơn bán hàng",
+      "version": 1,
+      "title_field": "customer",
+      "fields": [
+        {
+          "name": "customer",
+          "label": "Khách hàng",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "crm.Customer"
+        },
+        {
+          "name": "quotation",
+          "label": "Báo giá",
+          "field_type": "link",
+          "required": false,
+          "in_list_view": true,
+          "target_doctype": "Quotation"
+        },
+        {
+          "name": "item",
+          "label": "Vật tư, hàng hóa",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Item"
+        },
+        {
+          "name": "warehouse",
+          "label": "Kho",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Warehouse"
+        },
+        {
+          "name": "delivery_date",
+          "label": "Ngày giao",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "quantity",
+          "label": "Số lượng",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "unit_price",
+          "label": "Đơn giá (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "amount",
+          "label": "Thành tiền (đ)",
+          "field_type": "decimal",
+          "required": false,
+          "in_list_view": true,
+          "read_only": true
+        }
+      ],
+      "is_submittable": true,
+      "naming_series": "SO-.YYYY.-.#####",
+      "formulas": [
+        {
+          "target": "amount",
+          "left": "quantity",
+          "operator": "multiply",
+          "right": "unit_price"
+        }
+      ],
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "quantity",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Số lượng phải lớn hơn 0."
+        },
+        {
+          "when": [
+            {
+              "field": "unit_price",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Đơn giá (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "amount",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Thành tiền (đ) không được âm."
+        }
+      ]
+    }
+  ]
+}

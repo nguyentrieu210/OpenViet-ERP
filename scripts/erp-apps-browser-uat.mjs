@@ -81,6 +81,32 @@ async function run() {
     console.log('PASS digital office installation with only its people dependency.');
     return;
   }
+  if (enabled.length === 13) {
+    await expect(launcher.getByRole('link')).toHaveCount(13);
+    await capture('ERP-suite');
+    for (const [id, title, label] of [
+      ['payroll', 'Tiền lương', 'Phiếu lương'], ['inventory', 'Kho', 'Tồn kho'],
+      ['crm', 'Khách hàng', 'Khách hàng'], ['purchasing', 'Mua hàng', 'Nhà cung cấp'],
+      ['sales', 'Bán hàng', 'Báo giá'], ['manufacturing', 'Sản xuất', 'Định mức nguyên liệu'],
+      ['assets', 'Tài sản cố định', 'Thẻ tài sản'],
+    ]) {
+      await launcher.getByRole('link', { name: title, exact: true }).click();
+      await expectApp(id);
+      if (id === 'inventory') {
+        await expect(surface.getByText('Tổng hợp từ 0 phiếu', { exact: false })).toBeVisible();
+      } else {
+        await expect(surface.getByRole('heading', { name: label, exact: true })).toBeVisible();
+      }
+      await page.goBack();
+      await expect(launcher).toBeVisible();
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => launcher.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await capture('ERP-suite-mobile');
+    assert.deepEqual(errors, []);
+    console.log('PASS 13 ERP workspaces, seven new modules, stock balances and mobile launcher.');
+    return;
+  }
   await expect(launcher.getByRole('link')).toHaveCount(6);
   await expect(page.locator('.wb-status-main')).toContainText('6 ứng dụng');
   if (token) await expect(page.locator('.erp-signin')).toHaveCount(0);

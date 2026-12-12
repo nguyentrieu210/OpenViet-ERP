@@ -1,0 +1,153 @@
+{
+  "id": "purchasing",
+  "label": "Mua hàng",
+  "version": 1,
+  "dependencies": [
+    "inventory"
+  ],
+  "doctypes": [
+    {
+      "name": "Supplier",
+      "label": "Nhà cung cấp",
+      "version": 1,
+      "title_field": "code",
+      "fields": [
+        {
+          "name": "code",
+          "label": "Mã nhà cung cấp",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "unique": true
+        },
+        {
+          "name": "supplier_name",
+          "label": "Nhà cung cấp",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "contact",
+          "label": "Đầu mối liên hệ",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "tax_code",
+          "label": "Mã số thuế",
+          "field_type": "text",
+          "required": false,
+          "in_list_view": true
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrder",
+      "label": "Đơn mua hàng",
+      "version": 1,
+      "title_field": "supplier",
+      "fields": [
+        {
+          "name": "supplier",
+          "label": "Nhà cung cấp",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "Supplier"
+        },
+        {
+          "name": "item",
+          "label": "Vật tư, hàng hóa",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Item"
+        },
+        {
+          "name": "warehouse",
+          "label": "Kho",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "inventory.Warehouse"
+        },
+        {
+          "name": "delivery_date",
+          "label": "Hạn giao",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "quantity",
+          "label": "Số lượng",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "unit_price",
+          "label": "Đơn giá (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "amount",
+          "label": "Thành tiền (đ)",
+          "field_type": "decimal",
+          "required": false,
+          "in_list_view": true,
+          "read_only": true
+        }
+      ],
+      "is_submittable": true,
+      "naming_series": "PO-.YYYY.-.#####",
+      "formulas": [
+        {
+          "target": "amount",
+          "left": "quantity",
+          "operator": "multiply",
+          "right": "unit_price"
+        }
+      ],
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "quantity",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Số lượng phải lớn hơn 0."
+        },
+        {
+          "when": [
+            {
+              "field": "unit_price",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Đơn giá (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "amount",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Thành tiền (đ) không được âm."
+        }
+      ]
+    }
+  ]
+}

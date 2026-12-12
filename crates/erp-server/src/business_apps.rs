@@ -18,10 +18,26 @@ pub(crate) enum BusinessApp {
     Expenses,
     GisExpenses,
     DigitalOffice,
+    Payroll,
+    Inventory,
+    Crm,
+    Purchasing,
+    Sales,
+    Manufacturing,
+    Assets,
 }
 use BusinessApp::*;
 
 pub(crate) type Apps = BTreeSet<BusinessApp>;
+pub(crate) const REQUIRE_WORKFLOW: &[&str] = &[
+    "digital_office",
+    "payroll",
+    "inventory",
+    "sales",
+    "purchasing",
+    "assets",
+    "manufacturing",
+];
 
 pub(crate) fn resolve_apps(setting: Option<&str>) -> Result<Apps, String> {
     let mut apps = Apps::new();
@@ -37,16 +53,34 @@ pub(crate) fn resolve_apps(setting: Option<&str>) -> Result<Apps, String> {
             "expenses" => Expenses,
             "gis-expenses" => GisExpenses,
             "digital-office" => DigitalOffice,
+            "payroll" => Payroll,
+            "inventory" => Inventory,
+            "crm" => Crm,
+            "purchasing" => Purchasing,
+            "sales" => Sales,
+            "manufacturing" => Manufacturing,
+            "assets" => Assets,
             _ => return Err(format!("Unknown ERP_APPS entry: {id:?}")),
         });
     }
     if apps.contains(&GisExpenses) {
         apps.insert(Expenses);
     }
+    if apps.contains(&Sales) {
+        apps.insert(Crm);
+    }
     if apps
         .iter()
-        .any(|app| matches!(app, Attendance | Expenses | DigitalOffice))
+        .any(|app| matches!(app, Purchasing | Sales | Manufacturing))
     {
+        apps.insert(Inventory);
+    }
+    if apps.iter().any(|app| {
+        matches!(
+            app,
+            Attendance | Expenses | DigitalOffice | Payroll | Assets
+        )
+    }) {
         apps.insert(People);
     }
     Ok(apps)
@@ -54,6 +88,36 @@ pub(crate) fn resolve_apps(setting: Option<&str>) -> Result<Apps, String> {
 
 fn embedded_manifests(apps: &Apps) -> Result<Vec<AppManifest>, serde_json::Error> {
     let mut manifests = Vec::new();
+    for (app, source) in [
+        (Payroll, include_str!("../../../modules/payroll/app.json")),
+        (
+            Inventory,
+            include_str!("../../../modules/inventory/app.json"),
+        ),
+        (Crm, include_str!("../../../modules/crm/app.json")),
+        (
+            Purchasing,
+            include_str!("../../../modules/purchasing/app.json"),
+        ),
+        (Sales, include_str!("../../../modules/sales/app.json")),
+        (
+            Manufacturing,
+            include_str!("../../../modules/manufacturing/app.json"),
+        ),
+        (Assets, include_str!("../../../modules/assets/app.json")),
+    ] {
+        if apps.contains(&app) {
+            let mut manifest: AppManifest = serde_json::from_str(source)?;
+            for doc in &mut manifest.doctypes {
+                if doc.is_submittable {
+                    doc.workflow = Some(serde_json::from_str(include_str!(
+                        "../../../modules/approval.json"
+                    ))?);
+                }
+            }
+            manifests.push(manifest);
+        }
+    }
     if !apps.contains(&People) {
         return Ok(manifests);
     }
@@ -117,7 +181,7 @@ pub(crate) async fn office_lifecycle(
                 Ok(path) => path,
                 Err(err) => return err.into_response(),
             };
-        if app == "digital_office"
+        if REQUIRE_WORKFLOW.contains(&app.as_str())
             && registry
                 .doctype_ref(&app, &doctype)
                 .is_some_and(|doc| doc.workflow.is_some())
@@ -138,6 +202,24 @@ pub(crate) async fn office_lifecycle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suite_apps_load_independently_with_their_dependencies() {
+        for setting in ["payroll", "inventory", "crm", "purchasing", "sales", "manufacturing", "assets", "accounting,people,attendance,expenses,gis-expenses,digital-office,payroll,inventory,crm,purchasing,sales,manufacturing,assets"] {
+            let apps = resolve_apps(Some(setting)).unwrap();
+            let manifests = embedded_manifests(&apps).unwrap();
+            let mut registry = AppRegistry::default();
+            registry.register_all(manifests).unwrap_or_else(|err| panic!("{setting}: {err}"));
+            if apps.contains(&Sales) {
+                assert!(registry.doctype_ref("crm", "Customer").is_some());
+                assert!(registry.doctype_ref("inventory", "Item").is_some());
+                assert!(registry.doctype_ref("sales", "SalesOrder").unwrap().workflow.is_some());
+            }
+            if apps.contains(&Payroll) {
+                assert!(registry.doctype_ref("erp_core", "Employee").is_some());
+            }
+        }
+    }
 
     #[test]
     fn individual_apps_load_only_their_dependencies() {

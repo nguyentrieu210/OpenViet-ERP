@@ -1,0 +1,160 @@
+{
+  "id": "assets",
+  "label": "Tài sản cố định",
+  "version": 1,
+  "dependencies": [
+    "erp_core"
+  ],
+  "doctypes": [
+    {
+      "name": "FixedAsset",
+      "label": "Thẻ tài sản",
+      "version": 1,
+      "title_field": "code",
+      "fields": [
+        {
+          "name": "code",
+          "label": "Mã tài sản",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "unique": true
+        },
+        {
+          "name": "asset_name",
+          "label": "Tên tài sản",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "acquired_on",
+          "label": "Ngày ghi tăng",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "cost",
+          "label": "Nguyên giá (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "depreciated",
+          "label": "Khấu hao lũy kế (đ)",
+          "field_type": "decimal",
+          "required": true,
+          "in_list_view": true,
+          "default": "0"
+        },
+        {
+          "name": "book_value",
+          "label": "Giá trị còn lại (đ)",
+          "field_type": "decimal",
+          "required": false,
+          "in_list_view": true,
+          "read_only": true
+        },
+        {
+          "name": "status_asset",
+          "label": "Tình trạng",
+          "field_type": "select",
+          "required": true,
+          "in_list_view": true,
+          "options": [
+            "Đang dùng",
+            "Bảo trì",
+            "Ngừng dùng",
+            "Thanh lý"
+          ],
+          "default": "Đang dùng"
+        }
+      ],
+      "formulas": [
+        {
+          "target": "book_value",
+          "left": "cost",
+          "operator": "subtract",
+          "right": "depreciated"
+        }
+      ],
+      "business_rules": [
+        {
+          "when": [
+            {
+              "field": "cost",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Nguyên giá (đ) phải lớn hơn 0."
+        },
+        {
+          "when": [
+            {
+              "field": "depreciated",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Khấu hao lũy kế (đ) không được âm."
+        },
+        {
+          "when": [
+            {
+              "field": "book_value",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "action": "reject",
+          "value": "Giá trị còn lại (đ) không được âm."
+        }
+      ]
+    },
+    {
+      "name": "AssetTransfer",
+      "label": "Bàn giao tài sản",
+      "version": 1,
+      "title_field": "location",
+      "fields": [
+        {
+          "name": "asset",
+          "label": "Tài sản",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "FixedAsset"
+        },
+        {
+          "name": "employee",
+          "label": "Nhân viên",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "erp_core.Employee"
+        },
+        {
+          "name": "handover_date",
+          "label": "Ngày bàn giao",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "location",
+          "label": "Nơi sử dụng",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        }
+      ],
+      "is_submittable": true,
+      "naming_series": "AST-.YYYY.-.#####"
+    }
+  ]
+}

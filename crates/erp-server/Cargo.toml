@@ -9,6 +9,7 @@ ovf-engine.workspace = true
 ovf-plugins.workspace = true
 ovf-server.workspace = true
 ovf-accounting = { path = "../accounting" }
+bigdecimal = "0.4"
 axum.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 serde.workspace = true
