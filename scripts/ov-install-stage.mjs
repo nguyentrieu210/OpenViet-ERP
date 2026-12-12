@@ -62,7 +62,7 @@ try {
   await ready('erp').waitFor({timeout:180000});
   assert.equal(await ready('erp').getAttribute('href'),erp);
   const [ep]=await Promise.all([ctx.waitForEvent('page'),ready('erp').click()]);
-  await ep.waitForLoadState('domcontentloaded');
+  await ep.waitForURL(erp+'/**',{waitUntil:'domcontentloaded'});
   step('ERP SSO');
   await ep.getByRole('banner').getByRole('button',exact('Đăng nhập')).click();
   const erpUser=ep.waitForResponse(r=>r.url()===erp+'/api/auth/me');
@@ -89,7 +89,7 @@ try {
   await ready('gis').waitFor({timeout:60000});
   assert.equal(await ready('gis').getAttribute('href'),gis);
   const [gp]=await Promise.all([ctx.waitForEvent('page'),ready('gis').click()]);
-  await gp.waitForLoadState('domcontentloaded');
+  await gp.waitForURL(gis+'/**',{waitUntil:'domcontentloaded'});
   assert.equal(new URL(gp.url()).origin,gis);
   step('validate the GIS tab session');
   if(!fresh){
