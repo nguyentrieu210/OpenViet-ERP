@@ -28,9 +28,21 @@ jobs:
       OVG085_TEST_ISOLATED: '1'
       OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
       OVG_HN_TEST_ADMIN_URL: postgres://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test
-      GIS_REV: '0c49d37605ae85cf94e8fbc891e78a1c77313043'
-      FRAMEWORK_REV: 'dbb8fb129870f904a9ddeae217b9470e11f68272'
+      GIS_REV: '42d8cb201271a98587d03a38dd2e67d5a0589c30'
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Match the Framework receiver to the ERP Rust and web pins
+        run: |
+          set -euo pipefail
+          rev=$(node -p 'require("./package.json").frameworkWeb')
+          [[ "$rev" =~ ^[a-f0-9]{40}$ ]]
+          for package in ovf-core ovf-engine ovf-server ovf-plugins; do
+            grep -E "^$package = " Cargo.toml | grep -F "rev = \"$rev\""
+          done
+          printf 'FRAMEWORK_REV=%s\n' "$rev" >> "$GITHUB_ENV"
+          printf 'ERP Framework dependency %s\n' "$rev" >> "$GITHUB_STEP_SUMMARY"
       - name: Resolve current main commits for an explicit post-merge rehearsal
         if: github.event_name == 'workflow_dispatch' && inputs.main_dependencies
         env:
@@ -42,9 +54,6 @@ jobs:
             [[ "$rev" =~ ^[a-f0-9]{40}$ ]]
             printf '%s=%s\n' "${pair%:*}" "$rev" >> "$GITHUB_ENV"
           done
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: nguyentrieu210/OpenVietGis
