@@ -54,7 +54,7 @@ jobs:
       - name: Run PostgreSQL Accounting RLS integration tests
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_erp
-        run: cargo test -p ovf-accounting --test postgres_rls -- --ignored
+        run: cargo test -p ovf-accounting --test postgres_rls --test journal_idempotency -- --ignored
       - uses: actions/setup-node@v4
         with:
           node-version: 22

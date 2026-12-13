@@ -14,6 +14,10 @@ permissions:
 
 env:
   ERP_GIS_BROWSER_ORIGIN: https://127.0.0.1:44174
+  # Historical GIS client for the ERP browser and OIDC compatibility checks below.
+  # This checkout must provide build:web and Playwright. Current GIS is backend-only.
+  # survey-journey.yml exercises its HTTP/PostGIS lifecycle and relay. The current
+  # GIS Workbench browser suite lives in OpenViet-Framework (e2e/gis-workbench.mjs).
   ERP_GIS_BROWSER_SHA: fbdd38ec432a6a2d1d4a3a0bd1cd649d179139bd
 
 jobs:

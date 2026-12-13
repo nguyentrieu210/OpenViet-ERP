@@ -6,14 +6,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends cmake pkg-config git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml rust-toolchain.toml ./
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 COPY modules ./modules
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=erp-cargo-reg \
     --mount=type=cache,target=/usr/local/cargo/git,id=erp-cargo-git \
     --mount=type=cache,target=/src/target,id=erp-cargo-target \
-    cargo build --release --bin ovf-erp-server \
+    cargo build --locked --release --bin ovf-erp-server \
     && mkdir -p /out \
     && cp /src/target/release/ovf-erp-server /out/ovf-erp-server
 

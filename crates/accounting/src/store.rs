@@ -7,7 +7,7 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde_json::json;
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -29,6 +29,27 @@ pub struct CreateJournalDraftParams {
     pub lines: Vec<JournalLine>,
     pub actor_id: String,
     pub idempotency_key: Option<String>,
+}
+
+impl CreateJournalDraftParams {
+    fn replay(&self, existing: JournalEntry) -> Result<JournalEntry> {
+        // Posting changes status and version, but not the original draft payload.
+        if existing.reverses_id.is_none()
+            && existing.created_by == self.actor_id
+            && existing.posting_date == self.posting_date
+            && existing.currency == self.currency
+            && existing.memo == self.memo
+            && existing.lines == self.lines
+        {
+            Ok(existing)
+        } else {
+            Err(journal_key_conflict())
+        }
+    }
+}
+
+fn journal_key_conflict() -> AccountingError {
+    AccountingError::Conflict("idempotency key already used with different journal payload".into())
 }
 
 pub struct PostJournalParams {
@@ -337,45 +358,14 @@ impl PgAccountingStore {
         tx: &mut Transaction<'_, Postgres>,
         params: CreateJournalDraftParams,
     ) -> Result<JournalEntry> {
-        if let Some(ref key) = params.idempotency_key {
-            let existing: Option<PgJournalRow> = sqlx::query_as(
-                "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
-                 FROM ovf_acc.journal_entry
-                 WHERE tenant_id=$1 AND company_code=$2 AND idempotency_key=$3
-                 FOR UPDATE",
-            )
-            .bind(params.tenant_id)
-            .bind(&params.company_code)
-            .bind(key)
-            .fetch_optional(&mut **tx)
-            .await?;
-            if let Some(row) = existing {
-                let hydrated = Self::hydrate_journal(tx, row).await?;
-                if hydrated.created_by == params.actor_id
-                    && hydrated.memo == params.memo
-                    && hydrated.lines == params.lines
-                {
-                    return Ok(hydrated);
-                }
-                return Err(AccountingError::Conflict(
-                    "idempotency key already used with different journal payload".into(),
-                ));
-            }
-        }
-
-        Self::validate_accounts_tx(
-            tx,
-            params.tenant_id,
-            &params.company_code,
-            &params.currency,
-            &params.lines,
-        )
-        .await?;
-
+        // Claim the key atomically. The header, account checks and lines share
+        // one transaction, so failed validation also releases the claim.
         let id = Uuid::new_v4();
-        let row: PgJournalRow = sqlx::query_as(
+        let inserted: Option<PgJournalRow> = sqlx::query_as(
             "INSERT INTO ovf_acc.journal_entry (tenant_id, id, company_code, posting_date, currency, memo, status, version, idempotency_key, created_by)
              VALUES ($1, $2, $3, $4, $5, $6, 'draft', 1, $7, $8)
+             ON CONFLICT (tenant_id, company_code, idempotency_key)
+             WHERE idempotency_key IS NOT NULL DO NOTHING
              RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
         )
         .bind(params.tenant_id)
@@ -386,7 +376,32 @@ impl PgAccountingStore {
         .bind(&params.memo)
         .bind(&params.idempotency_key)
         .bind(&params.actor_id)
-        .fetch_one(&mut **tx)
+        .fetch_optional(&mut **tx)
+        .await?;
+
+        let Some(row) = inserted else {
+            // A separate READ COMMITTED statement sees the contender whose
+            // commit the unique index waited for, including all of its lines.
+            let existing: PgJournalRow = sqlx::query_as(
+                "SELECT tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at
+                 FROM ovf_acc.journal_entry
+                 WHERE tenant_id=$1 AND company_code=$2 AND idempotency_key=$3",
+            )
+            .bind(params.tenant_id)
+            .bind(&params.company_code)
+            .bind(&params.idempotency_key)
+            .fetch_one(&mut **tx)
+            .await?;
+            return params.replay(Self::hydrate_journal(tx, existing).await?);
+        };
+
+        Self::validate_accounts_tx(
+            tx,
+            params.tenant_id,
+            &params.company_code,
+            &params.currency,
+            &params.lines,
+        )
         .await?;
 
         for line in &params.lines {
@@ -710,6 +725,8 @@ impl AccountingStore for PgAccountingStore {
         let rev_row: PgJournalRow = sqlx::query_as(
             "INSERT INTO ovf_acc.journal_entry (tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, idempotency_key, reverses_id, created_by, posted_by, posted_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, 'posted', 1, $8, $9, $10, $10, now())
+             ON CONFLICT (tenant_id, company_code, idempotency_key)
+             WHERE idempotency_key IS NOT NULL DO NOTHING
              RETURNING tenant_id, id, company_code, entry_no, posting_date, currency, memo, status, version, reverses_id, reversed_by_id, created_by, posted_by, created_at, posted_at",
         )
         .bind(params.tenant_id)
@@ -722,8 +739,9 @@ impl AccountingStore for PgAccountingStore {
         .bind(&params.idempotency_key)
         .bind(original.id)
         .bind(&params.actor_id)
-        .fetch_one(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(journal_key_conflict)?;
 
         for line in &original.lines {
             // Swap debit <-> credit for exact mirror reversal
@@ -958,15 +976,7 @@ impl AccountingStore for MemoryAccountingStore {
             let ikey = (params.tenant_id, params.company_code.clone(), key.clone());
             if let Some(&existing_id) = guard.idempotency.get(&ikey) {
                 if let Some(existing) = guard.journals.get(&(params.tenant_id, existing_id)) {
-                    if existing.created_by == params.actor_id
-                        && existing.memo == params.memo
-                        && existing.lines == params.lines
-                    {
-                        return Ok(existing.clone());
-                    }
-                    return Err(AccountingError::Conflict(
-                        "idempotency key already used with different journal payload".into(),
-                    ));
+                    return params.replay(existing.clone());
                 }
             }
         }
@@ -1147,6 +1157,14 @@ impl AccountingStore for MemoryAccountingStore {
         }
 
         validate_reversal_date(original.posting_date, params.reversal_date)?;
+        let rev_id = Uuid::new_v4();
+        if let Some(key) = params.idempotency_key {
+            let ikey = (params.tenant_id, params.company_code.clone(), key);
+            let Entry::Vacant(slot) = guard.idempotency.entry(ikey) else {
+                return Err(journal_key_conflict());
+            };
+            slot.insert(rev_id);
+        }
         let series_key = format!("JE-{:04}-", params.reversal_date.year());
         let counter = guard
             .counters
@@ -1156,7 +1174,6 @@ impl AccountingStore for MemoryAccountingStore {
         let rev_no = format!("{series_key}{:04}", *counter);
 
         let now = Utc::now();
-        let rev_id = Uuid::new_v4();
         let rev_memo = format!(
             "Reversal of {}: {}",
             original.entry_no.as_deref().unwrap_or(""),
