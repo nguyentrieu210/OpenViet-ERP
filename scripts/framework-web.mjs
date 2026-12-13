@@ -11,7 +11,9 @@ const action = process.argv[2];
 if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Expected a pinned Framework commit');
 if (!['build', 'dev', 'typecheck'].includes(action)) throw new Error('Expected build, dev or typecheck');
 
-const cwd = join(root, '.local-runtime', 'framework-' + sha);
+// pnpm writes long task-state filenames. Keep the Windows cache path short,
+// but verify the full commit before installing or executing any web code.
+const cwd = join(root, '.local-runtime', sha.slice(0, 16));
 const run = (command, args) => execFileSync(command, args, { cwd, stdio: 'inherit', windowsHide: true });
 mkdirSync(cwd, { recursive: true });
 if (!existsSync(join(cwd, '.git'))) run('git', ['init', '--quiet']);
