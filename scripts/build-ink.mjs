@@ -4,11 +4,12 @@ import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
+import { checkout, sha as pinned, verifyCheckout } from './framework-cache.mjs';
 
 const check = process.argv[2] === '--check';
 if (!check && !process.argv[2]) throw new Error('Pass the path of the Framework checkout');
-const pinned = JSON.parse(readFileSync('package.json', 'utf8')).frameworkWeb;
-const framework = check ? join('.local-runtime', 'framework-' + pinned) : resolve(process.argv[2]);
+if (check) verifyCheckout();
+const framework = check ? checkout : resolve(process.argv[2]);
 const output = join(framework, 'apps/web/src/erp/business/digital-office/ink.generated.js');
 const hash = createHash("sha256");
 for (const file of ["crates/erp-server/src/office_signing/ink.rs", "scripts/ink-wasm.rs"]) {
