@@ -39,6 +39,16 @@ fn validate_currency(raw: &str) -> Result<String> {
     Ok(upper)
 }
 
+fn journal_key(key: Option<String>) -> Result<Option<String>> {
+    let key = key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+    if key.is_some_and(|k| k.chars().count() > 200) {
+        return Err(AccountingError::BadRequest(
+            "idempotency key must be at most 200 characters".into(),
+        ));
+    }
+    Ok(key.map(str::to_owned))
+}
+
 fn parse_non_negative_decimal(raw: &str, field: &str) -> Result<Decimal> {
     let trimmed = raw.trim();
     let val = Decimal::from_str(trimmed)
@@ -189,9 +199,7 @@ impl AccountingService {
                 memo: memo.to_string(),
                 lines: parsed_lines,
                 actor_id: actor.user_id().to_string(),
-                idempotency_key: idempotency_key
-                    .map(|k| k.trim().to_string())
-                    .filter(|k| !k.is_empty()),
+                idempotency_key: journal_key(idempotency_key)?,
             })
             .await
     }
@@ -301,9 +309,7 @@ impl AccountingService {
                 reversal_date,
                 reason: trimmed_reason.to_string(),
                 actor_id: actor.user_id().to_string(),
-                idempotency_key: idempotency_key
-                    .map(|k| k.trim().to_string())
-                    .filter(|k| !k.is_empty()),
+                idempotency_key: journal_key(idempotency_key)?,
             })
             .await
     }
