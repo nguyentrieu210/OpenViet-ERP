@@ -1,0 +1,95 @@
+name: Milion QA artifacts
+on:
+  push:
+    branches: [qa/milion-artifacts-20261213]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [erp, gis-web, cad, relay, browser]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: eb5e94d8b00a88116e40b6935be255776a760abc
+          path: erp
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.role == 'cad' || matrix.role == 'gis-web'
+        with:
+          repository: nguyentrieu210/OpenViet-Framework
+          ref: bd0ad996c3479272433f71f4be91108a3633362b
+          path: fw
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.role == 'cad'
+        with:
+          repository: nguyentrieu210/OpenVietCAD
+          ref: e54cfe284dc57300273b773249d7bf0d287d1144
+          path: cad
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.role == 'gis-web' || matrix.role == 'relay'
+        with:
+          repository: nguyentrieu210/OpenVietGis
+          ref: 277af6fb062c72a25c0ddd7d5a3c72eefc68d053
+          path: gis
+          persist-credentials: false
+      - name: Build pinned images
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          label=org.opencontainers.image.revision
+          images="milion-$ROLE:qa13"
+          case "$ROLE" in
+            erp)
+              docker build --label "$label=eb5e94d8b00a88116e40b6935be255776a760abc" -t milion-erp:qa13 erp
+              docker build --label "$label=eb5e94d8b00a88116e40b6935be255776a760abc" -t milion-erp-web:qa13 -f erp/Dockerfile.web erp
+              images="$images milion-erp-web:qa13"
+              ;;
+            gis-web)
+              docker build -t gis-proxy:qa13 -f gis/infra/prod/Dockerfile.web gis
+              docker build --label "$label=bd0ad996c3479272433f71f4be91108a3633362b" --build-arg GIS_PROXY_IMAGE=gis-proxy:qa13 -t "$images" -f fw/deploy/service-apps/Dockerfile.gis fw
+              ;;
+            cad)
+              docker build --label "$label=e54cfe284dc57300273b773249d7bf0d287d1144" -t "$images" -f fw/deploy/service-apps/Dockerfile.cad cad
+              ;;
+            relay)
+              docker build --label "$label=277af6fb062c72a25c0ddd7d5a3c72eefc68d053" -t "$images" -f - gis <<'EOF'
+          FROM rust:1.89.0-bookworm AS build
+          COPY . /src
+          WORKDIR /src
+          RUN cargo build --release --locked -p ovg-ops --bin ovg-ops
+          FROM debian:bookworm-slim
+          RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3
+          COPY --from=build /src/target/release/ovg-ops /usr/local/bin/
+          USER 10001:10001
+          ENTRYPOINT ["ovg-ops"]
+          EOF
+              ;;
+            browser)
+              docker build -t "$images" -f - . <<'EOF'
+          FROM mcr.microsoft.com/playwright:v1.56.1-noble
+          WORKDIR /tools
+          RUN npm install --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          ENTRYPOINT ["node"]
+          EOF
+              ;;
+          esac
+          docker save $images | gzip -1 > images.tar.gz
+          sha256sum images.tar.gz > images.sha256
+          docker image inspect $images --format '{{.Id}} {{.RepoTags}}' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-${{ matrix.role }}
+          path: |
+            images.tar.gz
+            images.sha256
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
