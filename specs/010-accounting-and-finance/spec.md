@@ -7,7 +7,14 @@
 ## Tenant, company, and chart of accounts
 
 - Every accounting record carries both `tenant_id` (isolation boundary) and `company_code` (legal/accounting entity within the tenant).
-- `Account` defines `(tenant_id, company_code, code, name, account_type, currency, is_active)` with `account_type` in `asset | liability | equity | income | expense`. Account codes are unique per `(tenant_id, company_code)`.
+- `Account` defines `(tenant_id, company_code, code, name, account_type, currency, is_active)` with `account_type` in `asset | liability | equity | income | expense | closing`. Account codes are unique per `(tenant_id, company_code)`.
+
+## Period reports and closing
+
+- The closing class is reserved for account 911. Existing accounts are never reclassified automatically.
+- The financial report reads posted ledger lines only, for one company, currency and inclusive date range. Income and expense activity excludes closing journals and their reversals. Balances include all postings through the end date.
+- The suggested closing journal clears supported outstanding income and expense balances through 911 and transfers the difference to 4212. Unresolved production costs, unknown accounts, nonzero opening results or incompatible target accounts require review. A preview does not post or lock a period.
+- Posting a 911 journal checks its complete ordered proposal again against the current ledger in the posting transaction. A stale or duplicate closing must not post. Reversals use the normal immutable reversal flow.
 
 ## Journal entries and ledger invariants
 

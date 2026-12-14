@@ -259,6 +259,28 @@ fn csv_response(filename: &str, body: String) -> Response {
     resp
 }
 
+#[derive(Deserialize)]
+struct FinancialQuery {
+    company: String,
+    currency: String,
+    from: NaiveDate,
+    to: NaiveDate,
+}
+
+async fn report_financial(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(q): Query<FinancialQuery>,
+) -> Result<Json<ovf_accounting::financial::FinancialReport>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .financial_report(&actor, &q.company, &q.currency, q.from, q.to)
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
 async fn report_trial_balance(
     State(state): State<AccountingState>,
     headers: HeaderMap,
@@ -331,6 +353,7 @@ fn build_accounting_router(state: AccountingState) -> Router {
             post(reverse_journal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/accounting/reports/trial-balance", get(report_trial_balance))
+        .route("/api/accounting/reports/financial", get(report_financial))
         .route("/api/accounting/reports/ledger", get(report_account_ledger))
         .with_state(state)
 }

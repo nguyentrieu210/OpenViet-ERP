@@ -11,6 +11,7 @@ pub enum AccountType {
     Equity,
     Income,
     Expense,
+    Closing,
 }
 
 impl AccountType {
@@ -21,6 +22,7 @@ impl AccountType {
             Self::Equity => "equity",
             Self::Income => "income",
             Self::Expense => "expense",
+            Self::Closing => "closing",
         }
     }
 
@@ -31,6 +33,7 @@ impl AccountType {
             "equity" => Some(Self::Equity),
             "income" => Some(Self::Income),
             "expense" => Some(Self::Expense),
+            "closing" => Some(Self::Closing),
             _ => None,
         }
     }

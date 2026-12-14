@@ -38,7 +38,8 @@ try {
   async function open() {
     await page.goto(base + '/?app=digital-office');
     await button('Văn bản đi').click();
-    await button('Mở').first().click();
+    await page.locator('.document-panel[data-section=list]:visible').getByText('12/CV-VP',{exact:true}).first().click();
+    await expect(page.locator('.document-panel[data-detail]:visible')).toHaveCount(1);
   }
   await open();
   await button('Ký nội bộ').click();

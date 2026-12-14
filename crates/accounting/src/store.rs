@@ -424,6 +424,20 @@ impl PgAccountingStore {
         Self::hydrate_journal(tx, row).await
     }
 
+    // All ledger writers share this transaction-scoped lock, including reversals
+    // and journals coming from other modules. A preview never holds this lock.
+    async fn lock_ledger(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant: Uuid,
+        company: &str,
+    ) -> Result<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("ovf_acc:{tenant}:{company}"))
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn post_journal_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         params: PostJournalParams,
@@ -463,6 +477,29 @@ impl PgAccountingStore {
             &current.lines,
         )
         .await?;
+
+        Self::lock_ledger(tx, params.tenant_id, &params.company_code).await?;
+        if current.lines.iter().any(|line| line.account_code == "911") {
+            let ledger = Self::fetch_gl_entries(
+                tx,
+                params.tenant_id,
+                &params.company_code,
+                None,
+                None,
+                Some(current.posting_date),
+            )
+            .await?;
+            let rows: Vec<PgAccountRow> = sqlx::query_as(
+                "SELECT tenant_id, company_code, code, name, account_type, currency, is_active, created_at
+                 FROM ovf_acc.account WHERE tenant_id=$1 AND company_code=$2 AND currency=$3",
+            ).bind(params.tenant_id).bind(&params.company_code).bind(&current.currency)
+             .fetch_all(&mut **tx).await?;
+            let accounts = rows
+                .into_iter()
+                .map(Account::try_from)
+                .collect::<Result<Vec<_>>>()?;
+            crate::financial::validate_close(&current, &ledger, &accounts)?;
+        }
 
         let entry_no = Self::allocate_entry_no(
             tx,
@@ -709,6 +746,7 @@ impl AccountingStore for PgAccountingStore {
 
         validate_reversal_date(original.posting_date, params.reversal_date)?;
         let rev_id = Uuid::new_v4();
+        Self::lock_ledger(&mut tx, params.tenant_id, &params.company_code).await?;
         let rev_no = Self::allocate_entry_no(
             &mut tx,
             params.tenant_id,
@@ -1090,6 +1128,29 @@ impl AccountingStore for MemoryAccountingStore {
             )));
         }
 
+        if existing.lines.iter().any(|line| line.account_code == "911") {
+            let ledger: Vec<_> = guard
+                .gl_entries
+                .iter()
+                .filter(|e| {
+                    e.tenant_id == params.tenant_id
+                        && e.company_code == params.company_code
+                        && e.currency == existing.currency
+                })
+                .cloned()
+                .collect();
+            let accounts: Vec<_> = guard
+                .accounts
+                .values()
+                .filter(|a| {
+                    a.tenant_id == params.tenant_id
+                        && a.company_code == params.company_code
+                        && a.currency == existing.currency
+                })
+                .cloned()
+                .collect();
+            crate::financial::validate_close(&existing, &ledger, &accounts)?;
+        }
         let series_key = format!("JE-{:04}-", existing.posting_date.year());
         let counter = guard
             .counters

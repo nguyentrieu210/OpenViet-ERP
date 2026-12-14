@@ -7,5 +7,5 @@
     "build": "node scripts/framework-web.mjs build",
     "typecheck": "node scripts/framework-web.mjs typecheck"
   },
-  "frameworkWeb": "f2b7ddf82f4e4d89f071f7d0c5023b910d8282c5"
+  "frameworkWeb": "e8da3b9f0e4271fc8f1e7ec343a3c7a7a7fea35e"
 }

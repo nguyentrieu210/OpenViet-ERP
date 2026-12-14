@@ -79,6 +79,9 @@ impl AccountingService {
         let company = validate_code(&input.company_code, "company_code")?;
         let code = validate_code(&input.code, "code")?;
         let currency = validate_currency(&input.currency)?;
+        if (code == "911") != (input.account_type == crate::AccountType::Closing) {
+            return Err(AccountingError::Validation("TK 911 phải thuộc nhóm kết chuyển và nhóm này chỉ dùng cho 911.".into()));
+        }
         let name = input.name.trim();
         if name.is_empty() || name.chars().count() > 200 {
             return Err(AccountingError::Validation(
@@ -312,6 +315,39 @@ impl AccountingService {
                 idempotency_key: journal_key(idempotency_key)?,
             })
             .await
+    }
+
+    pub async fn financial_report(
+        &self,
+        actor: &Principal,
+        company_code: &str,
+        currency: &str,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<crate::financial::FinancialReport> {
+        let company = validate_code(company_code, "company_code")?;
+        let currency = validate_currency(currency)?;
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            &company,
+            "financial",
+            AccountingAction::Report,
+        )?;
+        if from > to {
+            return Err(AccountingError::Validation(
+                "Ngày bắt đầu sau ngày kết thúc.".into(),
+            ));
+        }
+        let ledger = self
+            .store
+            .list_gl_entries(actor.tenant_id(), &company, None, None, Some(to))
+            .await?;
+        let accounts = self
+            .store
+            .list_accounts(actor.tenant_id(), &company)
+            .await?;
+        crate::financial::report(&company, &currency, from, to, &ledger, &accounts)
     }
 
     pub async fn trial_balance_report(

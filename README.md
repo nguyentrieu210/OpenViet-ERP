@@ -6,12 +6,12 @@ Enterprise ERP suite built on [`OpenViet-Framework`](https://github.com/nguyentr
 
 See [local Framework, GIS and ERP verification](docs/qa-framework-gis.md) for building the pinned sources and testing the survey-to-ledger workflow on isolated databases.
 
-`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, and `ovf-server` to Framework **1.3.0** at commit `f2b7ddf82f4e4d89f071f7d0c5023b910d8282c5`. See the [Framework upgrade and Rauthy operations guide](./docs/framework13-rauthy-upgrade.md).
+`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, and `ovf-server` to Framework **1.3.0** at commit `e8da3b9f0e4271fc8f1e7ec343a3c7a7a7fea35e`. See the [Framework upgrade and Rauthy operations guide](./docs/framework13-rauthy-upgrade.md).
 
 - `crates/accounting` (`ovf-accounting`): double-entry immutable General Ledger (`rust_decimal`, balanced journals, PostgreSQL immutability trigger on `ovf_acc.gl_entry`, authorized reversals, Cedar RBAC, PostgreSQL `FORCE ROW LEVEL SECURITY`, Trial Balance & Account Ledger JSON/CSV reports).
 - `crates/enterprise` (`ovf-enterprise`): P0 approval runtime with GoRules ZEN decisions and optional Temporal worker. See [P0 runtime](docs/p0-runtime.md).
 - `crates/erp-server` composes document manifests from `modules/`, mounts enabled accounting and GIS routes, and serves the resolved app list at `GET /api/erp/apps`.
-- [Framework web](https://github.com/nguyentrieu210/OpenViet-Framework/tree/f2b7ddf82f4e4d89f071f7d0c5023b910d8282c5/apps/web/src/erp) owns the six default and seven optional business workspaces, branding and Workbench. The `frameworkWeb` commit in `package.json` selects the frontend independently of the Rust libraries. The build wrapper requires Git, Node.js and Corepack and produces only generated files under `apps/web/dist`.
+- [Framework web](https://github.com/nguyentrieu210/OpenViet-Framework/tree/e8da3b9f0e4271fc8f1e7ec343a3c7a7a7fea35e/apps/web/src/erp) owns the six default and seven optional business workspaces, branding and Workbench. The `frameworkWeb` commit in `package.json` selects the frontend independently of the Rust libraries. The build wrapper requires Git, Node.js and Corepack and produces only generated files under `apps/web/dist`.
 
 ## Local development
 
