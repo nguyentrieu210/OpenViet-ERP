@@ -252,7 +252,7 @@ mod tests {
         for (app, names) in [
             (
                 "erp_core",
-                &["Department", "Employee", "ExpenseClaim", "ExpenseClaimItem"][..],
+                &["Branch", "JobTitle", "Department", "Employee", "ExpenseClaim", "ExpenseClaimItem"][..],
             ),
             ("hrm", &["AttendanceLog", "LeaveRequest"]),
             (

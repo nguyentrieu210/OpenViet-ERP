@@ -21,7 +21,7 @@ use ovf_accounting::{
 };
 use ovf_core::AppRegistry;
 use ovf_engine::{
-    CedarAuthorizer, DocumentService, EngineError, MemoryDocumentStore, PgDocumentStore, Principal,
+    CedarAuthorizer, DocumentService, MemoryDocumentStore, PgDocumentStore, Principal,
 };
 use ovf_server::{
     bind_addr_from_env, build_plugin_runtime, build_router_with_rate_limit,
@@ -48,27 +48,8 @@ struct AccountingState {
     runtime: Option<AccountingRuntime>,
 }
 
-async fn authenticate_extension(
-    runtime: &DocumentRuntime,
-    headers: &HeaderMap,
-) -> Result<Principal, ApiError> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && value.len() <= 65_536)
-        .ok_or_else(|| EngineError::Unauthorized("Authorization Bearer token required".into()))?;
-    // Apply the same issuer and membership checks that Framework uses for document routes.
-    if token.starts_with(ovf_engine::organizations::SESSION_PREFIX) {
-        return Ok(runtime
-            .service
-            .resolve_organization_session_for_issuer(token, runtime.verifier.expected_issuer())
-            .await?);
-    }
-    let identity = runtime.verifier.verify_identity(token).await?;
-    Ok(runtime.service.resolve_identity_tenant(&identity).await?)
-}
+use ovf_server::authenticate as authenticate_extension;
+mod company_scope;
 
 fn map_accounting_error(err: AccountingError) -> ApiError {
     match err {
@@ -411,7 +392,6 @@ fn build_accounting_router(state: AccountingState) -> Router {
             post(reverse_journal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/accounting/reports/trial-balance", get(report_trial_balance))
-        .route("/api/accounting/companies", get(list_companies).post(save_company).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)))
         .route("/api/accounting/reports/group", get(group_report).post(save_group).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)))
         .route("/api/accounting/reports/financial", get(report_financial))
         .route("/api/accounting/reports/ledger", get(report_account_ledger))
@@ -442,14 +422,18 @@ fn build_erp_router(
         let routes = office_signing::router(signing, router.clone());
         router = router.merge(routes);
     }
+    if apps.contains(&BusinessApp::GisExpenses) {
+        router = router.merge(gis_reference::router(gis));
+    }
+    if let Some(rt) = acc_state.runtime.clone() {
+        router = router.route_layer(middleware::from_fn_with_state(rt,company_scope::partition));
+    }
+    router = router.merge(company_scope::router(acc_state.clone()));
     if apps.contains(&BusinessApp::Accounting) {
         router = router.merge(build_accounting_router(acc_state));
     }
-    if apps.contains(&BusinessApp::GisExpenses) {
-        router = router.merge(gis_reference::router(gis));
-        if apps.contains(&BusinessApp::Accounting) {
-            router = router.merge(survey_expenses::router(survey));
-        }
+    if apps.contains(&BusinessApp::GisExpenses) && apps.contains(&BusinessApp::Accounting) {
+        router = router.merge(survey_expenses::router(survey));
     }
     router
         .route("/api/erp/apps", get(move || async move { Json(apps) }))
@@ -507,15 +491,9 @@ async fn init_runtimes(
         if migrate {
             doc_store.migrate().await?;
         }
-        let acc_store = if accounting {
-            let store = Arc::new(PgAccountingStore::connect(&db_url).await?);
-            if migrate {
-                store.migrate().await?;
-            }
-            Some(store)
-        } else {
-            None
-        };
+        // The ERP company directory also partitions HR, inventory and commercial documents.
+        let acc_store = Arc::new(PgAccountingStore::connect(&db_url).await?);
+        if migrate { acc_store.migrate().await?; }
         let documents = DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz.clone(), doc_store.clone())
@@ -535,14 +513,6 @@ async fn init_runtimes(
             gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?
         } else {
             None
-        };
-        let Some(acc_store) = acc_store else {
-            return Ok(ErpRuntimes {
-                documents: Some(documents),
-                signing,
-                gis,
-                ..Default::default()
-            });
         };
         let survey = survey_key
             .map(|key| survey_expenses::Runtime::configured(
@@ -583,7 +553,7 @@ async fn init_runtimes(
         return Ok(ErpRuntimes {
             documents: Some(documents.clone()),
             signing: Some(office_signing::Runtime::memory(documents.clone())?),
-            accounting: accounting.then(|| AccountingRuntime {
+            accounting: Some(AccountingRuntime {
                 service: Arc::new(AccountingService::new(
                     acc_authz,
                     Arc::new(MemoryAccountingStore::new()),
@@ -800,7 +770,7 @@ mod tests {
         let health = json_body(res).await;
         assert_eq!(health["platform"], "OpenVietERP");
         assert_eq!(health["apps"], 3);
-        assert_eq!(health["doctypes"], 10);
+        assert_eq!(health["doctypes"], 12);
 
         let res = app
             .clone()

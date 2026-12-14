@@ -1,3 +1,4 @@
+pub mod access;
 pub mod authz;
 pub mod company;
 pub mod financial;

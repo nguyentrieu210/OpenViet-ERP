@@ -145,7 +145,7 @@ pub(crate) fn subtree(rows: &[Company], root: &str) -> Result<Vec<String>> {
     Ok(result)
 }
 
-fn stale() -> Error {
+pub(crate) fn stale() -> Error {
     Error::Conflict("Dữ liệu đã thay đổi. Hãy tải lại trước khi lưu.".into())
 }
 
@@ -274,18 +274,26 @@ impl AccountingService {
             AccountingAction::List,
         )?;
         let rows = self.store.companies(actor.tenant_id()).await?;
+        if !actor.can_access_workbench() {
+            return Err(Error::Denied);
+        }
+        if crate::access::is_admin(actor) {
+            return Ok(rows);
+        }
+        let rights = self
+            .store
+            .rights(actor.tenant_id(), actor.user_id())
+            .await?;
+        if rights.version == 0 && rows.len() == 1 {
+            return Ok(rows);
+        }
+        let visible = |s: &String| rights.companies.contains_key(s);
         Ok(rows
             .into_iter()
-            .filter(|r| {
-                self.authorizer
-                    .authorize(
-                        actor,
-                        actor.tenant_id(),
-                        &r.code,
-                        "accounts",
-                        AccountingAction::List,
-                    )
-                    .is_ok()
+            .filter(|r| visible(&r.code))
+            .map(|mut r| {
+                r.parent = r.parent.filter(visible);
+                r
             })
             .collect())
     }
@@ -333,7 +341,18 @@ impl AccountingService {
             "financial",
             action,
         )?;
-        let members = subtree(&self.companies(actor).await?, &period.company)?;
+        crate::access::check(self.store.as_ref(), actor, &period.company, action).await?;
+        let members = subtree(
+            &self.store.companies(actor.tenant_id()).await?,
+            &period.company,
+        )?;
+        let visible = self.companies(actor).await?;
+        if members
+            .iter()
+            .any(|m| !visible.iter().any(|r| r.code == *m))
+        {
+            return Err(Error::Denied);
+        }
         for member in &members {
             self.authorizer
                 .authorize(actor, actor.tenant_id(), member, "financial", action)?;

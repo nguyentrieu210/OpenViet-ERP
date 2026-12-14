@@ -271,7 +271,7 @@ async fn projects(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let rt = require(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
-    rt.service.authorize_project_report(&actor, &query.company).map_err(map_accounting_error)?;
+    rt.service.authorize_project_report(&actor, &query.company).await.map_err(map_accounting_error)?;
     let mut projects: Vec<_> = rt.projects.iter().filter_map(|((tenant, _), project)| {
         (*tenant == actor.tenant_id()).then_some(project)
     }).collect();

@@ -28,7 +28,7 @@ async fn exercise(store: Arc<dyn AccountingStore>) {
     let t = Uuid::new_v4();
     let principal = |id, r| Principal::from_verified(id, "test".into(), [r]).unwrap();
     let a = principal(t, Role::Admin);
-    let reader = principal(t, Role::Viewer);
+    let reader = Principal::from_verified(t, "reader".into(), [Role::Viewer]).unwrap();
     let other = principal(Uuid::new_v4(), Role::Admin);
     let from = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
     let end = NaiveDate::from_ymd_opt(2026, 1, 31).unwrap();
@@ -134,6 +134,87 @@ async fn exercise(store: Arc<dyn AccountingStore>) {
         to: end,
         currency: "USD".into(),
     };
+    use ovf_accounting::access::{CompanyRole, Rights};
+    let mut access = Rights::default();
+    assert!(svc.companies(&reader).await.unwrap().is_empty());
+    assert!(matches!(
+        svc.list_accounts(&reader, "VN").await,
+        Err(AccountingError::Denied)
+    ));
+    access.companies.insert("SUB".into(), CompanyRole::Viewer);
+    assert!(svc
+        .set_member_rights(&reader, "reader", access.clone())
+        .await
+        .is_err());
+    let mut changed = svc
+        .set_member_rights(&a, "reader", access.clone())
+        .await
+        .unwrap();
+    assert!(svc.set_member_rights(&a, "reader", access).await.is_err());
+    let visible = svc.companies(&reader).await.unwrap();
+    assert_eq!(visible.len(), 1);
+    assert!(visible[0].parent.is_none());
+    assert!(svc.list_accounts(&reader, "SUB").await.is_ok());
+    let space = svc.document_scope(&reader, None).await.unwrap().0;
+    assert_ne!(space, t);
+    assert_eq!(svc.document_scope(&a, Some("SUB")).await.unwrap().0, space);
+    assert!(svc.document_scope(&a, None).await.is_err());
+    assert!(svc.document_scope(&reader, Some("VN")).await.is_err());
+    assert_eq!(
+        svc.member_rights(&other, "reader").await.unwrap().version,
+        0
+    );
+    changed.companies.insert("VN".into(), CompanyRole::Director);
+    changed = svc.set_member_rights(&a, "reader", changed).await.unwrap();
+    assert!(matches!(
+        svc.group_report(&reader, period.clone(), None).await,
+        Err(AccountingError::Denied)
+    ));
+    changed
+        .companies
+        .insert("LEAF".into(), CompanyRole::Accountant);
+    svc.set_member_rights(&a, "reader", changed).await.unwrap();
+    let dual = Principal::from_verified(t, "dual".into(), [Role::Editor, Role::Approver]).unwrap();
+    let mut grant = Rights::default();
+    grant
+        .companies
+        .insert("VN".to_owned(), CompanyRole::Director);
+    grant
+        .companies
+        .insert("SUB".to_owned(), CompanyRole::Accountant);
+    let mut grant = svc.set_member_rights(&a, "dual", grant).await.unwrap();
+    let posting = || draft(vec![line("111", "1", "0"), line("511", "0", "1")]);
+    assert!(matches!(
+        svc.create_journal_draft(&dual, posting(), None).await,
+        Err(AccountingError::Denied)
+    ));
+    assert!(matches!(
+        svc.post_journal(&dual, "SUB", Uuid::new_v4(), 1).await,
+        Err(AccountingError::Denied)
+    ));
+    assert!(matches!(
+        svc.list_accounts(&dual, "SIBLING").await,
+        Err(AccountingError::Denied)
+    ));
+    grant
+        .companies
+        .insert("VN".to_owned(), CompanyRole::Accountant);
+    grant = svc.set_member_rights(&a, "dual", grant).await.unwrap();
+    let created = svc
+        .create_journal_draft(&dual, posting(), None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        svc.post_journal(&dual, "VN", created.id, 1).await,
+        Err(AccountingError::Denied)
+    ));
+    grant.companies.clear();
+    svc.set_member_rights(&a, "dual", grant).await.unwrap();
+    assert!(matches!(
+        svc.read_journal(&dual, "VN", created.id).await,
+        Err(AccountingError::Denied)
+    ));
+    assert!(svc.companies(&dual).await.unwrap().is_empty());
     let group = svc
         .group_report(&reader, period.clone(), None)
         .await

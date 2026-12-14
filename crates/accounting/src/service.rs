@@ -89,6 +89,7 @@ impl AccountingService {
             ));
         }
 
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::ManageAccounts).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -115,6 +116,7 @@ impl AccountingService {
         company_code: &str,
     ) -> Result<Vec<Account>> {
         let company = validate_code(company_code, "company_code")?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::List).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -145,6 +147,7 @@ impl AccountingService {
             ));
         }
 
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::CreateDraft).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -213,6 +216,7 @@ impl AccountingService {
         company_code: &str,
     ) -> Result<Vec<JournalEntry>> {
         let company = validate_code(company_code, "company_code")?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::List).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -230,6 +234,7 @@ impl AccountingService {
         id: Uuid,
     ) -> Result<JournalEntry> {
         let company = validate_code(company_code, "company_code")?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Read).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -255,6 +260,7 @@ impl AccountingService {
                 "expected_version must be positive".into(),
             ));
         }
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Post).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -296,6 +302,7 @@ impl AccountingService {
                 "expected_version must be positive".into(),
             ));
         }
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Reverse).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -327,6 +334,7 @@ impl AccountingService {
     ) -> Result<crate::financial::FinancialReport> {
         let company = validate_code(company_code, "company_code")?;
         let currency = validate_currency(currency)?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Report).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -357,6 +365,7 @@ impl AccountingService {
         as_of: Option<NaiveDate>,
     ) -> Result<TrialBalanceReport> {
         let company = validate_code(company_code, "company_code")?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Report).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -452,6 +461,7 @@ impl AccountingService {
                 "ledger start date must not be after end date".into(),
             ));
         }
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Report).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
