@@ -29,7 +29,7 @@ pub(crate) fn validate_code(raw: &str, field: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-fn validate_currency(raw: &str) -> Result<String> {
+pub(crate) fn validate_currency(raw: &str) -> Result<String> {
     let upper = raw.trim().to_ascii_uppercase();
     if upper.len() != 3 || !upper.bytes().all(|b| b.is_ascii_uppercase()) {
         return Err(AccountingError::Validation(
@@ -62,8 +62,8 @@ fn parse_non_negative_decimal(raw: &str, field: &str) -> Result<Decimal> {
 }
 
 pub struct AccountingService {
-    authorizer: Arc<AccountingAuthorizer>,
-    store: Arc<dyn AccountingStore>,
+    pub(crate) authorizer: Arc<AccountingAuthorizer>,
+    pub(crate) store: Arc<dyn AccountingStore>,
 }
 
 impl AccountingService {

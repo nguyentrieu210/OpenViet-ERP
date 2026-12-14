@@ -267,6 +267,64 @@ struct FinancialQuery {
     to: NaiveDate,
 }
 
+use ovf_accounting::company::{Change, Company, GroupReport, Period, Worksheet};
+
+async fn list_companies(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<Company>>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .companies(&actor)
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
+async fn save_company(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Json(change): Json<Change>,
+) -> Result<Json<Company>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .save_company(&actor, change)
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
+async fn group_report(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(period): Query<Period>,
+) -> Result<Json<GroupReport>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .group_report(&actor, period, None)
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
+async fn save_group(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(period): Query<Period>,
+    Json(sheet): Json<Worksheet>,
+) -> Result<Json<GroupReport>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .group_report(&actor, period, Some(sheet))
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
 async fn report_financial(
     State(state): State<AccountingState>,
     headers: HeaderMap,
@@ -353,6 +411,8 @@ fn build_accounting_router(state: AccountingState) -> Router {
             post(reverse_journal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/accounting/reports/trial-balance", get(report_trial_balance))
+        .route("/api/accounting/companies", get(list_companies).post(save_company).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)))
+        .route("/api/accounting/reports/group", get(group_report).post(save_group).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)))
         .route("/api/accounting/reports/financial", get(report_financial))
         .route("/api/accounting/reports/ledger", get(report_account_ledger))
         .with_state(state)

@@ -4,6 +4,10 @@
 
 `ovf-accounting` implements a double-entry general ledger isolated behind typed application services, enforcing exact decimal monetary arithmetic, balanced journals, immutable posted ledgers, and authorized reversals rather than mutation.
 
+## Company hierarchy and internal consolidation
+
+A tenant may contain several company ledgers. Authorized users select a ledger only when more than one exists. Existing codes stay intact. Only accounting administrators may edit the acyclic parent tree. A parent can report its whole current subtree once per company, for a single currency. Each included entity requires report access. A period worksheet contains balanced manual eliminations with reasons, revision checks and a membership snapshot. A scope change requires review. Worksheets never post into a legal entity or produce closing instructions. This internal report does not automatically value acquisitions, allocate minority interests, translate currencies or reconstruct historical ownership.
+
 ## Tenant, company, and chart of accounts
 
 - Every accounting record carries both `tenant_id` (isolation boundary) and `company_code` (legal/accounting entity within the tenant).

@@ -1,4 +1,5 @@
 pub mod authz;
+pub mod company;
 pub mod financial;
 pub mod error;
 pub mod model;

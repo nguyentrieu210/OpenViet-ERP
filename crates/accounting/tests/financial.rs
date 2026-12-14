@@ -88,6 +88,133 @@ async fn exercise(store: Arc<dyn AccountingStore>) {
         .unwrap();
     assert_eq!(report.income["profit"], "989.9");
     assert_eq!(report.income["net_sales"], "1150.04");
+
+    use ovf_accounting::company::{Adjustment, Change, Period};
+    let change = |code: &str, parent: Option<&str>| Change {
+        code: code.into(),
+        name: code.into(),
+        parent: parent.map(String::from),
+        expected_version: None,
+    };
+    assert_eq!(svc.companies(&reader).await.unwrap().len(), 1);
+    assert!(svc
+        .save_company(&reader, change("SUB", Some("VN")))
+        .await
+        .is_err());
+    assert!(svc
+        .save_company(&other, change("SUB", Some("VN")))
+        .await
+        .is_err());
+    svc.save_company(&a, change("SUB", Some("VN")))
+        .await
+        .unwrap();
+    svc.save_company(&a, change("LEAF", Some("SUB")))
+        .await
+        .unwrap();
+    svc.save_company(&a, change("SIBLING", None)).await.unwrap();
+    let mut cycle = change("VN", Some("LEAF"));
+    cycle.expected_version = Some(1);
+    assert!(matches!(
+        svc.save_company(&a, cycle).await,
+        Err(AccountingError::Validation(_))
+    ));
+    assert!(svc.save_company(&a, change("SUB", None)).await.is_err());
+    for (code, kind) in [("111", Asset), ("511", Income)] {
+        let mut input = account(code, kind);
+        input.company_code = "LEAF".into();
+        svc.create_account(&a, input).await.unwrap();
+    }
+    let mut sale = draft(vec![line("111", "80.01", "0"), line("511", "0", "80.01")]);
+    sale.company_code = "LEAF".into();
+    let sale = svc.create_journal_draft(&a, sale, None).await.unwrap();
+    svc.post_journal(&a, "LEAF", sale.id, 1).await.unwrap();
+    let period = Period {
+        company: "VN".into(),
+        from,
+        to: end,
+        currency: "USD".into(),
+    };
+    let group = svc
+        .group_report(&reader, period.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(group.sheet.members, ["VN", "SUB", "LEAF"]);
+    assert_eq!(group.report.income["net_sales"], "1230.05");
+    assert!(group.report.closing.is_empty());
+    assert!(svc
+        .group_report(&other, period.clone(), None)
+        .await
+        .is_err());
+    assert!(svc
+        .group_report(
+            &a,
+            Period {
+                company: "LEAF".into(),
+                ..period.clone()
+            },
+            None
+        )
+        .await
+        .is_err());
+    let mut sheet = group.sheet;
+    sheet.adjustments.push(Adjustment {
+        debit: "511".into(),
+        credit: "642".into(),
+        amount: "80.01".into(),
+        reason: "Loại trừ dịch vụ nội bộ".into(),
+    });
+    assert!(svc
+        .group_report(&reader, period.clone(), Some(sheet.clone()))
+        .await
+        .is_err());
+    let adjusted = svc
+        .group_report(&a, period.clone(), Some(sheet.clone()))
+        .await
+        .unwrap();
+    assert_eq!(adjusted.report.income["net_sales"], "1150.04");
+    assert_eq!(
+        adjusted.report.income["profit"],
+        group.report.income["profit"]
+    );
+    assert!(svc
+        .group_report(&a, period.clone(), Some(sheet))
+        .await
+        .is_err());
+    assert_eq!(
+        svc.group_report(&reader, period.clone(), None)
+            .await
+            .unwrap()
+            .sheet
+            .version,
+        1
+    );
+    assert_eq!(
+        svc.group_report(
+            &reader,
+            Period {
+                currency: "VND".into(),
+                ..period.clone()
+            },
+            None
+        )
+        .await
+        .unwrap()
+        .sheet
+        .version,
+        0
+    );
+    svc.save_company(&a, change("NEW", Some("VN")))
+        .await
+        .unwrap();
+    let changed = svc.group_report(&a, period, None).await.unwrap();
+    assert!(changed.scope_changed && changed.sheet.adjustments.is_empty());
+    assert_eq!(
+        svc.financial_report(&reader, "VN", "USD", from, end)
+            .await
+            .unwrap()
+            .income,
+        report.income
+    );
     assert!(svc
         .create_journal_draft(&reader, draft(report.closing.clone()), None)
         .await
