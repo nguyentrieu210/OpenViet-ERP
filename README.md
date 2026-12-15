@@ -6,7 +6,7 @@ Enterprise ERP suite built on [`OpenViet-Framework`](https://github.com/nguyentr
 
 See [local Framework, GIS and ERP verification](docs/qa-framework-gis.md) for building the pinned sources and testing the survey-to-ledger workflow on isolated databases.
 
-`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, and `ovf-server` to Framework **1.3.0** at commit `76aab5ec4ae921955285ab968719171a5116b0cd`. See the [Framework upgrade and Rauthy operations guide](./docs/framework13-rauthy-upgrade.md).
+`OpenViet-ERP` pins `ovf-core`, `ovf-engine`, `ovf-plugins`, and `ovf-server` to Framework **1.3.0** at commit `7ff7dc6b659bc50e405a72df7bda251caf0d96b7`. See the [Framework upgrade and Rauthy operations guide](./docs/framework13-rauthy-upgrade.md).
 
 - `crates/accounting` (`ovf-accounting`): double-entry immutable General Ledger (`rust_decimal`, balanced journals, PostgreSQL immutability trigger on `ovf_acc.gl_entry`, authorized reversals, Cedar RBAC, PostgreSQL `FORCE ROW LEVEL SECURITY`, Trial Balance & Account Ledger JSON/CSV reports).
 - `crates/enterprise` (`ovf-enterprise`): P0 approval runtime with GoRules ZEN decisions and optional Temporal worker. See [P0 runtime](docs/p0-runtime.md).
