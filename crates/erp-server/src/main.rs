@@ -486,7 +486,12 @@ async fn init_runtimes(
     if let Some(db_url) = db_url {
         validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_staging_auth)
             .map_err(std::io::Error::other)?;
-        let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
+        let business = PgDocumentStore::connect(&db_url).await?;
+        let doc_store = Arc::new(match env::var("ERP_DIRECTORY_URL") {
+            Ok(url) => business.with_directory(&url).await?,
+            Err(env::VarError::NotPresent) => business,
+            Err(error) => return Err(error.into()),
+        });
         let migrate = env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1");
         if migrate {
             doc_store.migrate().await?;
