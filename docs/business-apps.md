@@ -1,4 +1,4 @@
-# Ứng dụng nghiệp vụ OpenViet ERP
+# Quản trị doanh nghiệp với OpenViệt ERP
 
 Chọn ứng dụng trên trang chủ hoặc lưu đường dẫn của ứng dụng vào dấu trang. Ô tìm kiếm nhận cả tiếng Việt không dấu. Trong cùng phiên, chuyển ứng dụng sẽ giữ các thẻ và nội dung đang nhập. Hãy lưu bản nháp trước khi tải lại trang hoặc đóng trình duyệt.
 
@@ -54,3 +54,13 @@ node scripts/test-erp-apps-local.mjs --office-only
 ```
 
 Kịch bản dùng cổng loopback 5217 và 8217, tạo phiên thử nghiệm ngắn hạn và lưu dữ liệu trong bộ nhớ. Các tiến trình thử nghiệm tự dừng khi hoàn tất. Bộ kiểm thử Rust chạy bằng `cargo test --workspace`.
+
+## Kho và sổ cái
+
+Trong **Kho → Nhập xuất tồn**, chọn kỳ, chuyển giữa số lượng và giá trị, lọc theo kho, mã hàng, số lô hoặc hạn dùng. Ngày đầu và cuối kỳ đều được tính. Chỉ các phiếu đã duyệt mà người xem được phép đọc mới tham gia báo cáo. Phiếu cũ không có số lô thuộc nhóm để trống. Khi xuất hàng cần nhập đúng số lô của phiếu nhập.
+
+Báo cáo tính lại từ các phiếu theo ngày ghi nhận, sau đó theo thời điểm tạo và mã bản ghi. Giá vốn tạm tính theo bình quân di động riêng cho từng kho, mặt hàng và lô. Giá trị xuất được làm tròn đến sáu chữ số thập phân, lần xuất hết lấy toàn bộ giá trị còn lại. Nếu từng âm kho, báo cáo để trống giá vốn chưa xác định và tổng cuối kỳ. Nếu một lô có nhiều hạn dùng, cần kiểm tra lại phiếu. Mốc sắp hết hạn là 30 ngày kể từ cuối kỳ và chỉ tính cho lô còn hàng.
+
+Trong **Kế toán & Sổ cái → Đối chiếu kho và sổ cái**, chọn các tài khoản tài sản bằng VND đã phát sinh để so sánh với giá trị kho cuối kỳ. Phần đối chiếu cần bật cả hai phân hệ. Số dư sổ là Nợ trừ Có đến ngày cuối kỳ. Chênh lệch là tồn cuối trừ số dư các tài khoản được chọn. Bộ lọc và tìm kiếm chỉ thay đổi các dòng trong bảng và tệp CSV. Khi bị giới hạn quyền theo đơn vị, số liệu kho có thể chỉ là một phần số liệu của công ty. Cần kiểm tra phạm vi trước khi kết luận.
+
+Hai nguồn được đọc độc lập. Hãy làm mới nếu có thay đổi trong lúc đối chiếu. Báo cáo không tạo bút toán, không thay thế bước khóa sổ và không tự khớp từng chứng từ. Giới hạn hiện tại là 10.000 phiếu đã duyệt trong phạm vi được đọc, kể cả phiếu trước kỳ.
