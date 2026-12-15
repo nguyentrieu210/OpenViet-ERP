@@ -11,7 +11,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
-ovf-core = { git = "https://github.com/nguyentrieu210/OpenViet-Framework.git", rev = "817577608a417965f5e1b6e09c59c74d57c2c88f" }
-ovf-engine = { git = "https://github.com/nguyentrieu210/OpenViet-Framework.git", rev = "817577608a417965f5e1b6e09c59c74d57c2c88f" }
-ovf-plugins = { git = "https://github.com/nguyentrieu210/OpenViet-Framework.git", rev = "817577608a417965f5e1b6e09c59c74d57c2c88f" }
-ovf-server = { git = "https://github.com/nguyentrieu210/OpenViet-Framework.git", rev = "817577608a417965f5e1b6e09c59c74d57c2c88f" }
+ovf-core = { git = "https://github.com/nguyentrieu210/OpenViet-Framework.git", rev = "899600e529005689a03e965a6ae15dcdab17f5b5" }
+ovf-engine = { git = "https://github.com/nguyentrieu210/OpenViet-Framework.git", rev = "899600e529005689a03e965a6ae15dcdab17f5b5" }
+ovf-plugins = { git = "https://github.com/nguyentrieu210/OpenViet-Framework.git", rev = "899600e529005689a03e965a6ae15dcdab17f5b5" }
+ovf-server = { git = "https://github.com/nguyentrieu210/OpenViet-Framework.git", rev = "899600e529005689a03e965a6ae15dcdab17f5b5" }

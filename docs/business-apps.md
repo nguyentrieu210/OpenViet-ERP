@@ -55,6 +55,16 @@ node scripts/test-erp-apps-local.mjs --office-only
 
 Kịch bản dùng cổng loopback 5217 và 8217, tạo phiên thử nghiệm ngắn hạn và lưu dữ liệu trong bộ nhớ. Các tiến trình thử nghiệm tự dừng khi hoàn tất. Bộ kiểm thử Rust chạy bằng `cargo test --workspace`.
 
+## Từ đơn mua, đơn bán đến nhật ký
+
+1. Duyệt đơn mua hoặc đơn bán, mở đơn và chọn **Tạo phiếu nhập** hoặc **Tạo phiếu xuất**. Mỗi lần giao hàng có thể lập một phiếu riêng. Nhập đúng lô và ngày thực tế. Sau khi duyệt, vào **Kho → Phiếu nhập xuất**, chọn dòng phiếu và bấm **Hạch toán** ở khung chi tiết.
+2. Kiểm tra đối tác, giá trị và tài khoản. Khi có sẵn tài khoản VND đang hoạt động, giao diện gợi ý tài khoản theo mã. Người lập phải kiểm tra đúng tài khoản kho của hàng hóa, nguyên vật liệu hoặc thành phẩm và đúng tính chất giao dịch. Phiếu nhập tạo cặp tăng kho và phải trả. Phiếu xuất tạo hai cặp phải thu và doanh thu, giá vốn và giảm kho. Giá vốn lấy theo bình quân của kho, mặt hàng và lô đến thời điểm xuất. Số tiền được làm tròn đến bốn chữ số thập phân theo độ chính xác của sổ.
+3. Chọn **Tạo bút toán nháp**. Bản nháp chưa làm thay đổi số dư. Người có quyền ghi sổ có thể kiểm tra trong **Kế toán & Sổ cái → Bút toán nhật ký** hoặc ngay trên phiếu kho. Lọc **Từ kho**, **Mua · Phải trả** hoặc **Bán · Phải thu** và tìm theo số phiếu, số đơn, mã đối tác hoặc tài khoản trong danh sách gần nhất. Trên phiếu, chọn **Ghi sổ → Xác nhận ghi sổ**.
+4. Mỗi phiếu có một liên kết bút toán riêng theo công ty và tổ chức. Mở lại hoặc làm mới để xem trạng thái sau khi mạng gián đoạn. Máy chủ kiểm tra lại đơn, phiếu và giá vốn trước khi cho ghi sổ. Khi có phiếu nhập lùi ngày, thiếu tồn, sai lô hoặc đơn thay đổi, cần đối chiếu và xử lý nguồn. Không ghi lại bằng bút toán thủ công nếu chưa kiểm tra liên kết.
+5. Nếu hủy phiếu sau khi đã ghi sổ, mở **Kiểm tra bút toán** và đối chiếu với nhật ký. Người có quyền đảo thực hiện đảo trong nhật ký với lý do và ngày đảo. Thao tác hủy chứng từ không tự thay đổi sổ. Phiếu đã đảo không tự sinh thêm một bút toán.
+
+Chức năng này dành cho giao dịch công nợ đơn giản bằng VND chưa tách thuế. Chỉ dùng khi giá trị theo đơn phù hợp với giá trị cần hạch toán và thời điểm ghi nhận đã được kiểm tra. Chưa xử lý VAT, chiết khấu, thu tiền, thanh toán, cấn trừ, công nợ đến hạn hay tự đánh giá lại các kỳ đã ghi sổ. Các bộ lọc kho trên nhật ký không phải báo cáo dư nợ. Nếu giá vốn thay đổi sau khi lưu nháp, hệ thống chặn ghi sổ nháp cũ. Chưa có thao tác thay thế nháp cũ trực tiếp.
+
 ## Kho và sổ cái
 
 Trong **Kho → Nhập xuất tồn**, chọn kỳ, chuyển giữa số lượng và giá trị, lọc theo kho, mã hàng, số lô hoặc hạn dùng. Ngày đầu và cuối kỳ đều được tính. Chỉ các phiếu đã duyệt mà người xem được phép đọc mới tham gia báo cáo. Phiếu cũ không có số lô thuộc nhóm để trống. Khi xuất hàng cần nhập đúng số lô của phiếu nhập.
