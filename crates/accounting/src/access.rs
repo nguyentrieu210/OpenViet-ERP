@@ -27,9 +27,33 @@ impl CompanyRole {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct UnitGrant {
+    #[serde(default)]
+    pub branches: Vec<uuid::Uuid>,
+    #[serde(default)]
+    pub departments: Vec<uuid::Uuid>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub version: i64,
+    pub rules: BTreeMap<String, Vec<ovf_engine::approval::ApprovalLevel>>,
+}
+pub struct DocumentContext {
+    pub space: uuid::Uuid,
+    pub role: Option<CompanyRole>,
+    pub units: Option<UnitGrant>,
+    pub policy: Policy,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rights {
     pub version: i64,
     pub companies: BTreeMap<String, CompanyRole>,
+    #[serde(default)]
+    pub units: BTreeMap<String, UnitGrant>,
 }
 
 pub fn is_admin(actor: &Principal) -> bool {
@@ -59,7 +83,9 @@ pub(crate) fn evaluate(
     code: &str,
     action: Action,
 ) -> Result<()> {
-    if rows.iter().any(|r| r.code == code)
+    // Company-wide financial data has no reliable unit ownership.
+    if !rights.units.contains_key(code)
+        && rows.iter().any(|r| r.code == code)
         && ((rows.len() == 1 && rights.version == 0)
             || rights
                 .companies
@@ -101,15 +127,60 @@ impl AccountingService {
         {
             return Err(Error::NotFound);
         }
+        for (code, unit) in &rights.units {
+            if !rights.companies.contains_key(code)
+                || !(1..=100).contains(&(unit.branches.len() + unit.departments.len()))
+            {
+                return Err(Error::Validation(
+                    "Chọn chi nhánh hoặc phòng ban hợp lệ.".into(),
+                ));
+            }
+        }
         self.store
             .save_rights(actor.tenant_id(), actor.user_id(), user, rights)
             .await
     }
+    pub async fn set_approval_policy(
+        &self,
+        actor: &Principal,
+        company: &str,
+        policy: Policy,
+    ) -> Result<Policy> {
+        if !is_admin(actor) {
+            return Err(Error::Denied);
+        }
+        if !self
+            .store
+            .companies(actor.tenant_id())
+            .await?
+            .iter()
+            .any(|c| c.code == company)
+        {
+            return Err(Error::NotFound);
+        }
+        for levels in policy.rules.values() {
+            ovf_engine::approval::ApprovalRule::validate(levels).map_err(|_| {
+                Error::Validation("Kiểm tra ngưỡng tiền và người duyệt từng cấp.".into())
+            })?;
+        }
+        self.store
+            .save_policy(actor.tenant_id(), actor.user_id(), company, policy)
+            .await
+    }
+
     pub async fn document_scope(
         &self,
         actor: &Principal,
         selected: Option<&str>,
     ) -> Result<(uuid::Uuid, Option<CompanyRole>)> {
+        let context = self.document_context(actor, selected).await?;
+        Ok((context.space, context.role))
+    }
+    pub async fn document_context(
+        &self,
+        actor: &Principal,
+        selected: Option<&str>,
+    ) -> Result<DocumentContext> {
         if !actor.can_access_workbench() {
             return Err(Error::Denied);
         }
@@ -138,11 +209,14 @@ impl AccountingService {
         if access.version > 0 && role.is_none() {
             return Err(Error::Denied);
         }
-        Ok((
-            self.store
+        Ok(DocumentContext {
+            space: self
+                .store
                 .document_space(actor.tenant_id(), &row.code)
                 .await?,
             role,
-        ))
+            units: access.units.get(&row.code).cloned(),
+            policy: self.store.policy(actor.tenant_id(), &row.code).await?,
+        })
     }
 }

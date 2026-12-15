@@ -312,7 +312,7 @@ try {
       await page.goto(erpOrigin + '/');
       const { bearer } = await erpLogin(page, identity, stage, { fresh: true, permitted: false });
       await erpRequest(denied, 'GET', referencePath, 403, bearer);
-      await erpRequest(denied, 'GET', '/api/accounting/accounts?company=QA', 403, bearer);
+      await erpRequest(denied, 'GET', '/api/accounting/accounts?company=OVF-VN', 403, bearer);
       await denied.close();
     }
     console.log('PASS: Rauthy ID token and access tokens missing an ERP tenant or ERP role were denied');
@@ -320,7 +320,8 @@ try {
     const approvalPage = await approvalContext.newPage();
     await approvalPage.goto(erpOrigin + '/');
     const { bearer: approverBearer } = await erpLogin(approvalPage, stage.approver, stage, { fresh: true });
-    await erpRequest(approvalContext, 'GET', '/api/accounting/accounts?company=QA', 200, approverBearer);
+    await erpRequest(approvalContext, 'GET', '/api/accounting/accounts?company=QA', 403, approverBearer);
+    await erpRequest(approvalContext, 'GET', '/api/accounting/accounts?company=OVF-VN', 200, approverBearer);
     assert.equal((await erpRequest(approvalContext, 'GET', referencePath, 200, approverBearer)).can_attach, false);
     await erpRequest(approvalContext, 'PUT', referencePath, 403, approverBearer, {
       expected_expense_version: draft.version, reference: stage.mapped.reference,
@@ -345,7 +346,7 @@ try {
     await erpRequest(ownerContext, 'DELETE', `/api/organization/members/${stage.approver.subject}`, 204, ownerBearer);
     await erpRequest(approvalContext, 'GET', '/api/auth/me', 403, approverBearer);
     await erpRequest(approvalContext, 'GET', referencePath, 403, approverBearer);
-    await erpRequest(approvalContext, 'GET', '/api/accounting/accounts?company=QA', 403, approverBearer);
+    await erpRequest(approvalContext, 'GET', '/api/accounting/accounts?company=OVF-VN', 403, approverBearer);
     await approvalContext.close();
     console.log('PASS: ERP directory revocation denied the same signed Rauthy token across document, GIS reference and accounting routes');
   }

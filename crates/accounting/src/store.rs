@@ -1,4 +1,4 @@
-use crate::access::Rights;
+use crate::access::{Policy, Rights, UnitGrant};
 use crate::company::{self, Change, Company, GroupReport, Period, Worksheet};
 use crate::error::{AccountingError, Result};
 use crate::model::{Account, AccountType, GlEntry, JournalEntry, JournalLine, JournalStatus};
@@ -88,6 +88,14 @@ pub struct AccountLedgerData {
 
 #[async_trait]
 pub trait AccountingStore: Send + Sync {
+    async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy>;
+    async fn save_policy(
+        &self,
+        tenant: Uuid,
+        by: &str,
+        code: &str,
+        policy: Policy,
+    ) -> Result<Policy>;
     async fn document_space(&self, tenant: Uuid, code: &str) -> Result<Uuid>;
     async fn rights(&self, tenant: Uuid, user: &str) -> Result<Rights>;
     async fn save_rights(&self, tenant: Uuid, by: &str, user: &str, next: Rights)
@@ -627,10 +635,11 @@ pub(crate) async fn pg_rights(
     tenant: Uuid,
     user: &str,
 ) -> Result<Rights> {
-    let row=sqlx::query_as::<_,(i64,sqlx::types::Json<std::collections::BTreeMap<String,crate::access::CompanyRole>>)>("SELECT version,grants FROM ovf_acc.company_rights WHERE tenant_id=$1 AND user_id=$2 ORDER BY version DESC LIMIT 1")
+    let row=sqlx::query_as::<_,(i64,sqlx::types::Json<std::collections::BTreeMap<String,crate::access::CompanyRole>>,sqlx::types::Json<BTreeMap<String,UnitGrant>>)>("SELECT version,grants,unit_grants FROM ovf_acc.company_rights WHERE tenant_id=$1 AND user_id=$2 ORDER BY version DESC LIMIT 1")
           .bind(tenant).bind(user).fetch_optional(&mut **tx).await?;
     Ok(row
-        .map(|(version, grants)| Rights {
+        .map(|(version, grants, units)| Rights {
+            units: units.0,
             version,
             companies: grants.0,
         })
@@ -658,6 +667,38 @@ pub(crate) async fn pg_companies(
 
 #[async_trait]
 impl AccountingStore for PgAccountingStore {
+    async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy> {
+        let mut tx = self.scoped(tenant).await?;
+        let row=sqlx::query_as::<_,(i64,sqlx::types::Json<std::collections::BTreeMap<String,Vec<ovf_engine::approval::ApprovalLevel>>>)>("SELECT version,rules FROM ovf_acc.approval_policy WHERE tenant_id=$1 AND company=$2 ORDER BY version DESC LIMIT 1")
+            .bind(tenant).bind(code).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(row
+            .map(|(version, rules)| Policy {
+                version,
+                rules: rules.0,
+            })
+            .unwrap_or_default())
+    }
+    async fn save_policy(
+        &self,
+        tenant: Uuid,
+        by: &str,
+        code: &str,
+        mut policy: Policy,
+    ) -> Result<Policy> {
+        let mut tx = self.scoped(tenant).await?;
+        let result=sqlx::query("INSERT INTO ovf_acc.approval_policy(tenant_id,company,version,rules,updated_by)
+            SELECT $1,$2,$3+1::bigint,$4,$5 WHERE $3=(SELECT coalesce(max(version),0) FROM ovf_acc.approval_policy WHERE tenant_id=$1 AND company=$2)
+            ON CONFLICT DO NOTHING")
+            .bind(tenant).bind(code).bind(policy.version).bind(sqlx::types::Json(&policy.rules)).bind(by)
+            .execute(&mut *tx).await?;
+        if result.rows_affected() != 1 {
+            return Err(company::stale());
+        }
+        tx.commit().await?;
+        policy.version += 1;
+        Ok(policy)
+    }
     async fn document_space(&self, tenant: Uuid, code: &str) -> Result<Uuid> {
         let mut tx = self.scoped(tenant).await?;
         let query = "SELECT space_id FROM ovf_acc.company_space WHERE tenant_id=$1 AND code=$2";
@@ -713,10 +754,10 @@ impl AccountingStore for PgAccountingStore {
         mut next: Rights,
     ) -> Result<Rights> {
         let mut tx = self.scoped(tenant).await?;
-        let result=sqlx::query("INSERT INTO ovf_acc.company_rights(tenant_id,user_id,version,grants,updated_by)
-            SELECT $1,$2,$3+1::bigint,$4,$5 WHERE $3=(SELECT coalesce(max(version),0) FROM ovf_acc.company_rights WHERE tenant_id=$1 AND user_id=$2)
+        let result=sqlx::query("INSERT INTO ovf_acc.company_rights(tenant_id,user_id,version,grants,updated_by,unit_grants)
+            SELECT $1,$2,$3+1::bigint,$4,$5,$6 WHERE $3=(SELECT coalesce(max(version),0) FROM ovf_acc.company_rights WHERE tenant_id=$1 AND user_id=$2)
             ON CONFLICT DO NOTHING")
-            .bind(tenant).bind(user).bind(next.version).bind(sqlx::types::Json(&next.companies)).bind(by)
+            .bind(tenant).bind(user).bind(next.version).bind(sqlx::types::Json(&next.companies)).bind(by).bind(sqlx::types::Json(&next.units))
             .execute(&mut *tx).await?;
         if result.rows_affected() != 1 {
             return Err(company::stale());
@@ -1149,6 +1190,7 @@ impl AccountingStore for PgAccountingStore {
 /// Tenant-isolated in-memory Accounting store for tests and ephemeral local development.
 #[derive(Default)]
 struct MemoryAccState {
+    policies: BTreeMap<(Uuid, String), Policy>,
     spaces: BTreeMap<(Uuid, String), Uuid>,
     rights: BTreeMap<(Uuid, String), Rights>,
     companies: BTreeMap<(Uuid, String), Company>,
@@ -1206,6 +1248,32 @@ impl MemoryAccState {
 
 #[async_trait]
 impl AccountingStore for MemoryAccountingStore {
+    async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy> {
+        Ok(self
+            .state
+            .read()
+            .await
+            .policies
+            .get(&(tenant, code.to_owned()))
+            .cloned()
+            .unwrap_or_default())
+    }
+    async fn save_policy(
+        &self,
+        tenant: Uuid,
+        _by: &str,
+        code: &str,
+        mut policy: Policy,
+    ) -> Result<Policy> {
+        let mut state = self.state.write().await;
+        let entry = state.policies.entry((tenant, code.to_owned())).or_default();
+        if policy.version != entry.version {
+            return Err(company::stale());
+        }
+        policy.version += 1;
+        *entry = policy.clone();
+        Ok(policy)
+    }
     async fn document_space(&self, tenant: Uuid, code: &str) -> Result<Uuid> {
         let mut state = self.state.write().await;
         let rows = state.directory(tenant);

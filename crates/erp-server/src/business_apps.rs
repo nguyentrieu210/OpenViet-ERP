@@ -31,6 +31,7 @@ use BusinessApp::*;
 pub(crate) type Apps = BTreeSet<BusinessApp>;
 pub(crate) const REQUIRE_WORKFLOW: &[&str] = &[
     "digital_office",
+    "erp_core",
     "payroll",
     "inventory",
     "sales",
@@ -78,7 +79,7 @@ pub(crate) fn resolve_apps(setting: Option<&str>) -> Result<Apps, String> {
     if apps.iter().any(|app| {
         matches!(
             app,
-            Attendance | Expenses | DigitalOffice | Payroll | Assets
+            Attendance | Expenses | DigitalOffice | Payroll | Assets | Crm | Inventory
         )
     }) {
         apps.insert(People);
@@ -142,6 +143,20 @@ fn embedded_manifests(apps: &Apps) -> Result<Vec<AppManifest>, serde_json::Error
         manifests.push(serde_json::from_str(include_str!(
             "../../../modules/digital-office/app.json"
         ))?);
+    }
+    // Scope all non-child ERP records by the same department link. Older records
+    // remain readable to company-wide users until an administrator assigns them.
+    for manifest in &mut manifests {
+        if manifest.id != "erp_core" && !manifest.dependencies.iter().any(|id|id=="erp_core"){
+            manifest.dependencies.push("erp_core".into());
+        }
+        for doc in &mut manifest.doctypes {
+            if doc.is_child || matches!(doc.name.as_str(),"Branch"|"Department"|"JobTitle") || doc.fields.iter().any(|f|f.name=="department"){ continue; }
+            doc.fields.push(serde_json::from_value(serde_json::json!({
+                "name":"department","label":"Phòng ban","field_type":"link","section":"Tổ chức",
+                "target_doctype":"erp_core.Department"
+            }))?);
+        }
     }
     Ok(manifests)
 }

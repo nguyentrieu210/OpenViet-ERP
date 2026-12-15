@@ -164,6 +164,55 @@ async fn exercise(store: Arc<dyn AccountingStore>) {
         svc.member_rights(&other, "reader").await.unwrap().version,
         0
     );
+    use ovf_accounting::access::{Policy, UnitGrant};
+    let unit_id = Uuid::new_v4();
+    changed.units.insert(
+        "SUB".into(),
+        UnitGrant {
+            branches: vec![unit_id],
+            departments: vec![],
+        },
+    );
+    changed = svc.set_member_rights(&a, "reader", changed).await.unwrap();
+    assert!(matches!(
+        svc.list_accounts(&reader, "SUB").await,
+        Err(AccountingError::Denied)
+    ));
+    let ctx = svc.document_context(&reader, Some("SUB")).await.unwrap();
+    assert_eq!(ctx.units.unwrap().branches, [unit_id]);
+    let mut policy = Policy::default();
+    policy.rules.insert(
+        "purchasing.PurchaseOrder".into(),
+        vec![ovf_engine::approval::ApprovalLevel {
+            minimum: "0".into(),
+            reviewer: "reviewer".into(),
+        }],
+    );
+    assert!(svc
+        .set_approval_policy(&reader, "SUB", policy.clone())
+        .await
+        .is_err());
+    svc.set_approval_policy(&a, "SUB", policy.clone())
+        .await
+        .unwrap();
+    assert!(svc.set_approval_policy(&a, "SUB", policy).await.is_err());
+    assert_eq!(
+        svc.document_context(&reader, Some("SUB"))
+            .await
+            .unwrap()
+            .policy
+            .version,
+        1
+    );
+    assert_eq!(
+        svc.document_context(&a, Some("VN"))
+            .await
+            .unwrap()
+            .policy
+            .version,
+        0
+    );
+    changed.units.clear();
     changed.companies.insert("VN".into(), CompanyRole::Director);
     changed = svc.set_member_rights(&a, "reader", changed).await.unwrap();
     assert!(matches!(

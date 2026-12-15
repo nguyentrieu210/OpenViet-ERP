@@ -1,4 +1,6 @@
 use super::*;
+#[path = "unit_access.rs"]
+mod units;
 use axum::{extract::Request, middleware::Next};
 use ovf_accounting::access::{CompanyRole, Rights};
 use ovf_engine::Role;
@@ -40,22 +42,7 @@ pub(super) async fn partition(
         return Err(map_accounting_error(AccountingError::Denied));
     }
     Ok(ovf_server::with_document_scope(
-        move |actor| {
-            let service = rt.service.clone();
-            let code = code.clone();
-            async move {
-                let (id, role) = service
-                    .document_scope(&actor, code.as_deref())
-                    .await
-                    .map_err(map_accounting_error)?;
-                let ceiling = role.map(|r| match r {
-                    CompanyRole::Viewer => Role::Viewer,
-                    CompanyRole::Director => Role::Approver,
-                    CompanyRole::Accountant => Role::Editor,
-                });
-                actor.in_document_space(id, ceiling).map_err(ApiError::from)
-            }
-        },
+        move |actor| units::scoped(rt.clone(), actor, code.clone()),
         next.run(req),
     )
     .await)
@@ -105,6 +92,7 @@ async fn update(
 ) -> Result<Json<Rights>, ApiError> {
     let rt = require_accounting(&state)?;
     let actor = subject(rt, &headers, &member.user).await?;
+    units::validate_units(rt, &actor, &rights).await?;
     rt.service
         .set_member_rights(&actor, &member.user, rights)
         .await
@@ -123,6 +111,13 @@ pub(super) fn router(state: AccountingState) -> Router {
             "/api/erp/company-rights",
             get(read)
                 .put(update)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/erp/units", get(units::units))
+        .route(
+            "/api/erp/approval-policy",
+            get(units::read_policy)
+                .put(units::save_policy)
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .with_state(state)

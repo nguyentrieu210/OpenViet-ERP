@@ -354,6 +354,7 @@ impl AccountingService {
             return Err(Error::Denied);
         }
         for member in &members {
+            crate::access::check(self.store.as_ref(), actor, member, action).await?;
             self.authorizer
                 .authorize(actor, actor.tenant_id(), member, "financial", action)?;
         }
