@@ -97,6 +97,41 @@ impl Lot {
     }
 }
 
+pub(super) fn sort_movements(docs: &mut [ovf_engine::DocumentRecord]) {
+    docs.sort_unstable_by(|a, b| {
+        let key = |d: &ovf_engine::DocumentRecord| (d.created_at, d.id);
+        a.data["posting_date"]
+            .as_str()
+            .cmp(&b.data["posting_date"].as_str())
+            .then_with(|| key(a).cmp(&key(b)))
+    });
+}
+
+// Reuse the exact same running lot value as the period report.
+pub(super) fn issue_cost(
+    docs: &[ovf_engine::DocumentRecord],
+    target: &ovf_engine::DocumentRecord,
+) -> Result<BigDecimal, EngineError> {
+    let lot_no = |d: &Value| d["lot_no"].as_str().unwrap_or_default().trim().to_owned();
+    let mut lot = Lot::default();
+    for doc in docs {
+        if doc.data["warehouse"] != target.data["warehouse"]
+            || doc.data["item"] != target.data["item"]
+            || lot_no(&doc.data) != lot_no(&target.data)
+        {
+            continue;
+        }
+        lot.apply(&doc.data, doc.id == target.id)?;
+        if doc.id == target.id && !lot.shortage && !lot.mixed_expiry {
+            return Ok(lot.cost);
+        }
+        if lot.shortage || lot.mixed_expiry {
+            break;
+        }
+    }
+    Err(EngineError::Conflict("stock cost unavailable".into()))
+}
+
 fn summarize(data: impl Iterator<Item = Value>, period: Period) -> Result<Value, EngineError> {
     let mut lots = BTreeMap::<(String, String, String), Lot>::new();
     let mut movements = 0;
@@ -155,13 +190,7 @@ pub(super) async fn report(
         return Err(EngineError::BadRequest("invalid stock period".into()).into());
     }
     let mut docs = approved(runtime, &headers).await?;
-    docs.sort_unstable_by(|a, b| {
-        let key = |d: &ovf_engine::DocumentRecord| (d.created_at, d.id);
-        a.data["posting_date"]
-            .as_str()
-            .cmp(&b.data["posting_date"].as_str())
-            .then_with(|| key(a).cmp(&key(b)))
-    });
+    sort_movements(&mut docs);
     Ok(Json(summarize(docs.into_iter().map(|d| d.data), period)?))
 }
 

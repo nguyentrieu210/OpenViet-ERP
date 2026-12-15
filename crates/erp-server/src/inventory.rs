@@ -1,4 +1,5 @@
 //! Read-only quantities from approved movements visible to the authenticated actor.
+pub(crate) mod journal;
 mod period;
 use crate::{authenticate_extension, ApiError, DocumentRuntime};
 use axum::{extract::State, http::HeaderMap, routing::get, Json, Router};
@@ -46,6 +47,13 @@ async fn approved(
 ) -> Result<Vec<ovf_engine::DocumentRecord>, ApiError> {
     let runtime = runtime.ok_or_else(|| EngineError::Internal("documents unavailable".into()))?;
     let actor = authenticate_extension(&runtime, headers).await?;
+    submitted(&runtime, &actor).await
+}
+
+async fn submitted(
+    runtime: &DocumentRuntime,
+    actor: &ovf_engine::Principal,
+) -> Result<Vec<ovf_engine::DocumentRecord>, ApiError> {
     let mut docs = Vec::new();
     let mut seen = BTreeSet::new();
     let mut expected = None;
@@ -54,7 +62,7 @@ async fn approved(
         let page = runtime
             .service
             .list(
-                &actor,
+                actor,
                 "inventory",
                 "StockMovement",
                 ListQuery::bounded(

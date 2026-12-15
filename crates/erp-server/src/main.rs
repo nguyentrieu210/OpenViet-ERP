@@ -155,6 +155,7 @@ async fn create_journal(
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    inventory::journal::check_manual(idempotency_key.as_deref(), &input.memo)?;
     let entry = rt
         .service
         .create_journal_draft(&actor, input, idempotency_key)
@@ -177,6 +178,7 @@ async fn post_journal(
 ) -> Result<Json<ovf_accounting::JournalEntry>, ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    inventory::journal::check_post(rt, &actor, &body.company_code, id).await?;
     let posted = rt
         .service
         .post_journal(&actor, &body.company_code, id, body.expected_version)
@@ -205,6 +207,7 @@ async fn reverse_journal(
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    inventory::journal::check_manual(idempotency_key.as_deref(), "")?;
     let (original, reversal) = rt
         .service
         .reverse_journal(
@@ -430,6 +433,9 @@ fn build_erp_router(
     }
     router = router.merge(company_scope::router(acc_state.clone()));
     if apps.contains(&BusinessApp::Accounting) {
+        if apps.contains(&BusinessApp::Inventory) {
+            router = router.merge(inventory::journal::router(acc_state.clone()));
+        }
         router = router.merge(build_accounting_router(acc_state));
     }
     if apps.contains(&BusinessApp::GisExpenses) && apps.contains(&BusinessApp::Accounting) {

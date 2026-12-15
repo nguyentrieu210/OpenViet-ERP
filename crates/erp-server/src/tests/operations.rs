@@ -77,6 +77,217 @@ async fn payroll_is_restricted_and_recomputes_exact_decimals() {
     .await;
 }
 
+async fn approve_trade(app: &Router, author: &str, approver: &str, doc: &Value) {
+    let path = format!(
+        "/api/docs/{}/{}/{}/workflow",
+        doc["app"].as_str().unwrap(),
+        doc["doctype"].as_str().unwrap(),
+        doc["id"].as_str().unwrap()
+    );
+    request(
+        app,
+        author,
+        Method::POST,
+        &path,
+        json!({"expected_version":1,"action":"request_approval"}),
+        StatusCode::OK,
+    )
+    .await;
+    request(
+        app,
+        approver,
+        Method::POST,
+        &path,
+        json!({"expected_version":2,"action":"approve"}),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn stock_to_payables_and_sales_revalidates_source_and_prevents_duplicates() {
+    let (app, verifier) = with_apps(RateLimiter::new(220), resolve_apps(Some(SUITE)).unwrap());
+    let tenant = Uuid::new_v4();
+    let issue = |id: &str, role| {
+        verifier
+            .issue_token(
+                &Principal::from_verified(tenant, id.into(), [role]).unwrap(),
+                300,
+            )
+            .unwrap()
+    };
+    let author = issue("author", Role::Admin);
+    let approver = issue("reviewer", Role::Admin);
+    let viewer = issue("viewer", Role::Viewer);
+    for (code, kind) in [
+        ("156", "asset"),
+        ("331", "liability"),
+        ("131", "asset"),
+        ("511", "income"),
+        ("632", "expense"),
+    ] {
+        request(&app,&author,Method::POST,"/api/accounting/accounts",json!({"company_code":"OVF-VN","code":code,"name":format!("Tài khoản {code}"),"account_type":kind,"currency":"VND"}),StatusCode::CREATED).await;
+    }
+    create(
+        &app,
+        &author,
+        "inventory/Warehouse",
+        json!({"code":"WH1","name_vi":"Kho A","location":"A"}),
+    )
+    .await;
+    create(
+        &app,
+        &author,
+        "inventory/Item",
+        json!({"code":"V1","description_vi":"Vật tư","uom":"kg","kind":"Nguyên liệu"}),
+    )
+    .await;
+    create(
+        &app,
+        &author,
+        "crm/Customer",
+        json!({"code":"KH","customer_name":"Khách hàng A"}),
+    )
+    .await;
+    create(
+        &app,
+        &author,
+        "purchasing/Supplier",
+        json!({"code":"NCC","supplier_name":"Nhà cung cấp","contact":"A"}),
+    )
+    .await;
+    let mut sale_id = String::new();
+    for (path, party, direction, price, qty, date) in [
+        (
+            "purchasing/PurchaseOrder",
+            "supplier",
+            "Nhập",
+            "10000",
+            "5",
+            "2026-12-01",
+        ),
+        (
+            "sales/SalesOrder",
+            "customer",
+            "Xuất",
+            "25000",
+            "2",
+            "2026-12-02",
+        ),
+    ] {
+        let mut data = json!({"item":"V1","warehouse":"WH1","delivery_date":date,"quantity":qty,"unit_price":price});
+        data[party] = json!(if party == "supplier" { "NCC" } else { "KH" });
+        let order = create(&app, &author, path, data).await;
+        approve_trade(&app, &author, &approver, &order).await;
+        let mov=create(&app,&author,"inventory/StockMovement",json!({"warehouse":"WH1","item":"V1","posting_date":date,"direction":direction,"quantity":qty,"unit_price":price,"reference":order["doc_no"],"lot_no":"A"})).await;
+        let endpoint = format!(
+            "/api/accounting/stock-journals/{}",
+            mov["id"].as_str().unwrap()
+        );
+        let url = format!("{endpoint}?company=OVF-VN");
+        request(
+            &app,
+            &author,
+            Method::GET,
+            &url,
+            Value::Null,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+        approve_trade(&app, &author, &approver, &mov).await;
+        let preview = request(
+            &app,
+            &author,
+            Method::GET,
+            &url,
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(preview["source"]["amount"], "50000");
+        let mut body = json!({"company":"OVF-VN","source":preview["source"],"accounts":{"inventory":"156","settlement":if direction=="Nhập"{"331"}else{"131"},"income":"511","cost":"632"}});
+        body["source"]["amount"] = json!("1");
+        request(
+            &app,
+            &author,
+            Method::POST,
+            &endpoint,
+            body.clone(),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        body["source"]["amount"] = json!("50000");
+        request(
+            &app,
+            &viewer,
+            Method::POST,
+            &endpoint,
+            body.clone(),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+        let entry = request(
+            &app,
+            &author,
+            Method::POST,
+            &endpoint,
+            body.clone(),
+            StatusCode::OK,
+        )
+        .await;
+        let replay = request(&app, &author, Method::POST, &endpoint, body, StatusCode::OK).await;
+        assert_eq!(entry["id"], replay["id"]);
+        assert_eq!(entry["status"], "draft");
+        let id = entry["id"].as_str().unwrap();
+        if direction == "Xuất" {
+            assert_eq!(entry["lines"][2]["debit"], "20000");
+            assert_eq!(entry["lines"][3]["account_code"], "156");
+            sale_id = id.into();
+        } else {
+            assert_eq!(entry["lines"][1]["account_code"], "331");
+        }
+        request(
+            &app,
+            &approver,
+            Method::POST,
+            &format!("/api/accounting/journals/{id}/post"),
+            json!({"company_code":"OVF-VN","expected_version":1}),
+            StatusCode::OK,
+        )
+        .await;
+        let linked = request(
+            &app,
+            &author,
+            Method::GET,
+            &url,
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(linked["journal"]["status"], "posted");
+    }
+    let report = request(
+        &app,
+        &author,
+        Method::GET,
+        "/api/accounting/reports/trial-balance?company=OVF-VN",
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(report["balanced"], true);
+    assert_eq!(
+        report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["account_code"] == "156")
+            .unwrap()["net_balance"],
+        "30000"
+    );
+    request(&app,&approver,Method::POST,&format!("/api/accounting/journals/{sale_id}/reverse"),json!({"company_code":"OVF-VN","expected_version":2,"reversal_date":"2026-12-03","reason":"Kiểm thử đảo"}),StatusCode::OK).await;
+}
+
 #[tokio::test]
 async fn inventory_uses_approved_movements_and_shared_masters() {
     let (app, verifier) = with_apps(RateLimiter::new(150), resolve_apps(Some(SUITE)).unwrap());

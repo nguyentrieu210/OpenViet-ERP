@@ -1,6 +1,6 @@
 use super::*;
 #[path = "unit_access.rs"]
-mod units;
+pub(super) mod units;
 use axum::{extract::Request, middleware::Next};
 use ovf_accounting::access::{CompanyRole, Rights};
 use ovf_engine::Role;

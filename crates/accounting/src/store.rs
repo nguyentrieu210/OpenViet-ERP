@@ -115,6 +115,7 @@ pub trait AccountingStore: Send + Sync {
     async fn create_journal_draft(&self, params: CreateJournalDraftParams) -> Result<JournalEntry>;
     async fn list_journals(&self, tenant_id: Uuid, company_code: &str)
         -> Result<Vec<JournalEntry>>;
+    async fn journal_id_by_key(&self, tenant_id: Uuid, company_code: &str, key: &str) -> Result<Option<Uuid>>;
     async fn read_journal(
         &self,
         tenant_id: Uuid,
@@ -930,6 +931,15 @@ impl AccountingStore for PgAccountingStore {
         Ok(out)
     }
 
+    async fn journal_id_by_key(&self, tenant_id: Uuid, company_code: &str, key: &str) -> Result<Option<Uuid>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM ovf_acc.journal_entry WHERE tenant_id=$1 AND company_code=$2 AND idempotency_key=$3"
+        ).bind(tenant_id).bind(company_code).bind(key).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
     async fn read_journal(
         &self,
         tenant_id: Uuid,
@@ -1499,6 +1509,11 @@ impl AccountingStore for MemoryAccountingStore {
                 .then_with(|| b.id.cmp(&a.id))
         });
         Ok(items)
+    }
+
+    async fn journal_id_by_key(&self, tenant_id: Uuid, company_code: &str, key: &str) -> Result<Option<Uuid>> {
+        let guard = self.state.read().await;
+        Ok(guard.idempotency.get(&(tenant_id, company_code.to_owned(), key.to_owned())).copied())
     }
 
     async fn read_journal(

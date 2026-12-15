@@ -168,7 +168,7 @@ fn rules(policy: Policy) -> Vec<ApprovalRule> {
         .collect()
 }
 
-pub(super) async fn scoped(
+pub(crate) async fn scoped(
     rt: AccountingRuntime,
     actor: Principal,
     code: Option<String>,

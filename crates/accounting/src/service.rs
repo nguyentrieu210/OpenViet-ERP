@@ -227,6 +227,18 @@ impl AccountingService {
         self.store.list_journals(actor.tenant_id(), &company).await
     }
 
+    /// Resolve a stock source independently of the paginated journal list.
+    pub async fn stock_journal(&self, actor: &Principal, company: &str, movement: Uuid) -> Result<Option<JournalEntry>> {
+        let code = validate_code(company, "company_code")?;
+        crate::access::check(self.store.as_ref(), actor, &code, AccountingAction::Read).await?;
+        self.authorizer.authorize(actor, actor.tenant_id(), &code, "journal", AccountingAction::Read)?;
+        let key = format!("stock:{movement}");
+        match self.store.journal_id_by_key(actor.tenant_id(), &code, &key).await? {
+            None => Ok(None),
+            Some(id) => self.read_journal(actor, &code, id).await.map(Some),
+        }
+    }
+
     pub async fn read_journal(
         &self,
         actor: &Principal,
