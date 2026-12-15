@@ -80,7 +80,7 @@ fn decimal(data: &Value, name: &str) -> Result<BigDecimal, ApiError> {
 }
 fn money(n: BigDecimal) -> Result<String, ApiError> {
     let amount = n.with_scale_round(4, RoundingMode::HalfUp);
-    if amount <= BigDecimal::default() || amount >= BigDecimal::from(10_000_000_000_000_000_i64) {
+    if amount <= BigDecimal::default() || amount >= 10_000_000_000_000_000_i64 {
         return Err(invalid("Số tiền ngoài phạm vi ghi sổ."));
     }
     Ok(amount.normalized().to_plain_string())
