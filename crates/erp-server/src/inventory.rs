@@ -1,4 +1,5 @@
 //! Read-only quantities from approved movements visible to the authenticated actor.
+mod period;
 use crate::{authenticate_extension, ApiError, DocumentRuntime};
 use axum::{extract::State, http::HeaderMap, routing::get, Json, Router};
 use bigdecimal::BigDecimal;
@@ -10,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub fn router(runtime: Option<DocumentRuntime>) -> Router {
     Router::new()
         .route("/api/erp/inventory/balances", get(balances))
+        .route("/api/erp/inventory/period", get(period::report))
         .with_state(runtime)
 }
 
@@ -17,9 +19,34 @@ async fn balances(
     State(runtime): State<Option<DocumentRuntime>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let runtime = runtime.ok_or_else(|| EngineError::Internal("documents unavailable".into()))?;
-    let actor = authenticate_extension(&runtime, &headers).await?;
+    let docs = approved(runtime, &headers).await?;
     let mut totals = BTreeMap::<(String, String), BigDecimal>::new();
+    for doc in &docs {
+        let field = |key: &str| doc.data[key].as_str().ok_or(EngineError::Denied);
+        let qty: BigDecimal = field("quantity")?
+            .parse()
+            .map_err(|_| EngineError::Denied)?;
+        let balance = totals
+            .entry((field("warehouse")?.into(), field("item")?.into()))
+            .or_default();
+        match field("direction")? {
+            "Nhập" => *balance += qty,
+            "Xuất" => *balance -= qty,
+            _ => return Err(EngineError::Denied.into()),
+        }
+    }
+    let rows:Vec<_> = totals.into_iter().map(|((warehouse,item),qty)|
+        json!({"warehouse":warehouse,"item":item,"quantity":qty.normalized().to_plain_string()})).collect();
+    Ok(Json(json!({"movements":docs.len(),"rows":rows})))
+}
+
+async fn approved(
+    runtime: Option<DocumentRuntime>,
+    headers: &HeaderMap,
+) -> Result<Vec<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = runtime.ok_or_else(|| EngineError::Internal("documents unavailable".into()))?;
+    let actor = authenticate_extension(&runtime, headers).await?;
+    let mut docs = Vec::new();
     let mut seen = BTreeSet::new();
     let mut expected = None;
     let changed = || EngineError::Conflict("inventory changed, refresh report".into());
@@ -51,18 +78,7 @@ async fn balances(
             if !seen.insert(doc.id) {
                 return Err(changed().into());
             }
-            let field = |key: &str| doc.data[key].as_str().ok_or(EngineError::Denied);
-            let qty: BigDecimal = field("quantity")?
-                .parse()
-                .map_err(|_| EngineError::Denied)?;
-            let balance = totals
-                .entry((field("warehouse")?.into(), field("item")?.into()))
-                .or_default();
-            match field("direction")? {
-                "Nhập" => *balance += qty,
-                "Xuất" => *balance -= qty,
-                _ => return Err(EngineError::Denied.into()),
-            }
+            docs.push(doc);
         }
         if seen.len() as u64 == page.total {
             break;
@@ -71,7 +87,5 @@ async fn balances(
             return Err(changed().into());
         }
     }
-    let rows:Vec<_> = totals.into_iter().map(|((warehouse,item),qty)|
-        json!({"warehouse":warehouse,"item":item,"quantity":qty.normalized().to_plain_string()})).collect();
-    Ok(Json(json!({"movements":seen.len(),"rows":rows})))
+    Ok(docs)
 }

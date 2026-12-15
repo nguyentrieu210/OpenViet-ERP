@@ -142,7 +142,7 @@ async fn inventory_uses_approved_movements_and_shared_masters() {
     assert_eq!(asset["data"]["book_value"], "7500000");
     let report = "/api/erp/inventory/balances";
     for (direction, quantity) in [("Nhập", "2.7"), ("Xuất", "1.2"), ("Nhập", "100")] {
-        let entry=create(&app,&admin,"inventory/StockMovement",json!({"warehouse":"WH1","item":"V1","posting_date":"2026-12-12","direction":direction,"quantity":quantity,"unit_price":"50000","reference":"A"})).await;
+        let entry=create(&app,&admin,"inventory/StockMovement",json!({"warehouse":"WH1","item":"V1","posting_date":"2026-12-12","direction":direction,"quantity":quantity,"lot_no":"A1","expiry_date":"2027-01-02","unit_price":"50000","reference":"A"})).await;
         if quantity == "100" {
             continue;
         }
@@ -189,6 +189,30 @@ async fn inventory_uses_approved_movements_and_shared_masters() {
         )
         .await;
     }
+    let period = "/api/erp/inventory/period?from=2026-12-01&to=2026-12-31";
+    let result = request(
+        &app,
+        &admin,
+        Method::GET,
+        period,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["movements"], 2);
+    assert_eq!(result["rows"][0]["lot_no"], "A1");
+    assert_eq!(result["rows"][0]["expiry_date"], "2027-01-02");
+    assert_eq!(result["value"], "75000");
+    let other = request(
+        &app,
+        &outsider,
+        Method::GET,
+        period,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(other["rows"], json!([]));
     let balance = request(
         &app,
         &admin,
