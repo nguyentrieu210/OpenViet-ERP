@@ -1,4 +1,6 @@
 mod business_apps;
+mod module_guard;
+mod module_settings;
 mod inventory;
 mod gis_reference;
 mod office_signing;
@@ -121,6 +123,7 @@ async fn create_account(
 ) -> Result<(StatusCode, Json<ovf_accounting::Account>), ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&input.company_code), &["accounting"]).await?;
     let acct = rt
         .service
         .create_account(&actor, input)
@@ -151,6 +154,7 @@ async fn create_journal(
 ) -> Result<(StatusCode, Json<ovf_accounting::JournalEntry>), ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&input.company_code), &["accounting"]).await?;
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
@@ -178,6 +182,7 @@ async fn post_journal(
 ) -> Result<Json<ovf_accounting::JournalEntry>, ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&body.company_code), &["accounting"]).await?;
     inventory::journal::check_post(rt, &actor, &body.company_code, id).await?;
     let posted = rt
         .service
@@ -203,6 +208,7 @@ async fn reverse_journal(
 ) -> Result<Json<Value>, ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&body.company_code), &["accounting"]).await?;
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
@@ -302,6 +308,7 @@ async fn save_group(
 ) -> Result<Json<GroupReport>, ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&period.company), &["accounting"]).await?;
     rt.service
         .group_report(&actor, period, Some(sheet))
         .await
@@ -410,6 +417,7 @@ fn build_erp_router(
     signing: Option<Arc<office_signing::Runtime>>,
     limiter: RateLimiter,
 ) -> Router {
+    let guard_runtime = acc_state.runtime.clone();
     let registry = fw_state.registry.clone();
     let inventory_runtime = fw_state.documents.clone();
     // Disable the inner Framework quota. Apply one shared quota to the complete API.
@@ -432,6 +440,7 @@ fn build_erp_router(
         router = router.route_layer(middleware::from_fn_with_state(rt,company_scope::partition));
     }
     router = router.merge(company_scope::router(acc_state.clone()));
+    router = router.merge(module_settings::router(acc_state.clone(), &apps));
     if apps.contains(&BusinessApp::Accounting) {
         if apps.contains(&BusinessApp::Inventory) {
             router = router.merge(inventory::journal::router(acc_state.clone()));
@@ -440,6 +449,9 @@ fn build_erp_router(
     }
     if apps.contains(&BusinessApp::GisExpenses) && apps.contains(&BusinessApp::Accounting) {
         router = router.merge(survey_expenses::router(survey));
+    }
+    if let Some(rt) = guard_runtime {
+        router = router.route_layer(middleware::from_fn_with_state(rt, module_guard::authorize));
     }
     router
         .route("/api/erp/apps", get(move || async move { Json(apps) }))
@@ -701,6 +713,7 @@ mod tests {
     }
 
     mod digital_office;
+    mod module_preferences;
     mod operations;
 
     #[tokio::test]

@@ -4,6 +4,7 @@ pub mod company;
 pub mod financial;
 pub mod error;
 pub mod model;
+pub mod modules;
 pub mod reports;
 pub mod service;
 pub mod store;

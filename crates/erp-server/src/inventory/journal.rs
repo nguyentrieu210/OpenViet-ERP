@@ -324,6 +324,7 @@ async fn create(
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
     check_company(&headers, &draft.company)?;
+    crate::module_guard::check(rt, &actor, Some(&draft.company), &["accounting"]).await?;
     let accounts = rt
         .service
         .list_accounts(&actor, &draft.company)

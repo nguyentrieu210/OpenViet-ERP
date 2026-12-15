@@ -28,6 +28,27 @@ async fn live_postgres_accounting_rls_and_immutable_gl() {
     let admin_a = Principal::from_verified(tenant_a, "cfo_a".into(), [Role::Admin]).unwrap();
     let admin_b = Principal::from_verified(tenant_b, "cfo_b".into(), [Role::Admin]).unwrap();
 
+    use ovf_accounting::modules::Update;
+    let installed = vec!["accounting".to_owned(), "inventory".to_owned()];
+    let update = || Some(Update::Enabled(0, vec!["inventory".to_owned()]));
+    let (first, second) = tokio::join!(
+        svc.module_settings(&admin_a, "OVF-VN", &installed, update()),
+        svc.module_settings(&admin_a, "OVF-VN", &installed, update())
+    );
+    assert!(matches!(
+        (first, second),
+        (Ok(_), Err(ovf_accounting::AccountingError::Conflict(_)))
+            | (Err(ovf_accounting::AccountingError::Conflict(_)), Ok(_))
+    ));
+    let pins = Some(Update::Pins(0, vec!["inventory".to_owned()]));
+    svc.module_settings(&admin_a, " OVF-VN ", &installed, pins).await.unwrap();
+    let saved = svc.module_settings(&admin_a, "OVF-VN", &installed, None).await.unwrap();
+    assert_eq!(saved.pins, ["inventory"]);
+    assert_eq!(saved.enabled, ["inventory"]);
+    let other = svc.module_settings(&admin_b, "OVF-VN", &installed, None).await.unwrap();
+    assert!(other.pins.is_empty());
+    assert_eq!(other.enabled, installed);
+
     for (code, name, ty) in [
         ("111", "Tiền mặt", AccountType::Asset),
         ("642", "Chi phí quản lý", AccountType::Expense),

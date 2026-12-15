@@ -2,6 +2,7 @@ use crate::access::{Policy, Rights, UnitGrant};
 use crate::company::{self, Change, Company, GroupReport, Period, Worksheet};
 use crate::error::{AccountingError, Result};
 use crate::model::{Account, AccountType, GlEntry, JournalEntry, JournalLine, JournalStatus};
+use crate::modules::{Modules, Update};
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -88,6 +89,13 @@ pub struct AccountLedgerData {
 
 #[async_trait]
 pub trait AccountingStore: Send + Sync {
+    async fn modules(
+        &self,
+        tenant: Uuid,
+        code: &str,
+        user: &str,
+        change: Option<Update>,
+    ) -> Result<Modules>;
     async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy>;
     async fn save_policy(
         &self,
@@ -668,6 +676,54 @@ pub(crate) async fn pg_companies(
 
 #[async_trait]
 impl AccountingStore for PgAccountingStore {
+    async fn modules(
+        &self,
+        tenant: Uuid,
+        code: &str,
+        user: &str,
+        change: Option<Update>,
+    ) -> Result<Modules> {
+        let mut tx = self.scoped(tenant).await?;
+        if change.is_some() {
+            // Serialize pins against disabling a module, including the first edit.
+            sqlx::query("SELECT code FROM ovf_acc.company_space WHERE tenant_id=$1 AND code=$2 FOR UPDATE")
+                .bind(tenant).bind(code).fetch_one(&mut *tx).await?;
+        }
+        let rows = sqlx::query_as::<_, (String, i64, Vec<String>)>(
+            "SELECT DISTINCT ON (owner_id) owner_id,version,ids FROM ovf_acc.erp_modules
+             WHERE tenant_id=$1 AND company=$2 AND owner_id IN ('',$3)
+             ORDER BY owner_id,version DESC",
+        )
+        .bind(tenant)
+        .bind(code)
+        .bind(user)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut state = Modules { company: code.into(), ..Default::default() };
+        for (owner, version, ids) in rows {
+            if owner.is_empty() {
+                (state.version, state.enabled) = (version, ids);
+            } else {
+                (state.pin_version, state.pins) = (version, ids);
+            }
+        }
+        if let Some(update) = change {
+            let pins = matches!(update, Update::Pins(..));
+            state.apply(update)?;
+            let (owner, version, ids) = if pins {
+                (user, state.pin_version, &state.pins)
+            } else {
+                ("", state.version, &state.enabled)
+            };
+            sqlx::query("INSERT INTO ovf_acc.erp_modules(tenant_id,company,owner_id,version,ids,updated_by)
+                         VALUES ($1,$2,$3,$4,$5,$6)")
+                .bind(tenant).bind(code).bind(owner).bind(version).bind(ids).bind(user)
+                .execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(state)
+    }
+
     async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy> {
         let mut tx = self.scoped(tenant).await?;
         let row=sqlx::query_as::<_,(i64,sqlx::types::Json<std::collections::BTreeMap<String,Vec<ovf_engine::approval::ApprovalLevel>>>)>("SELECT version,rules FROM ovf_acc.approval_policy WHERE tenant_id=$1 AND company=$2 ORDER BY version DESC LIMIT 1")
@@ -1200,6 +1256,8 @@ impl AccountingStore for PgAccountingStore {
 /// Tenant-isolated in-memory Accounting store for tests and ephemeral local development.
 #[derive(Default)]
 struct MemoryAccState {
+    modules: BTreeMap<(Uuid, String), Modules>,
+    pins: BTreeMap<(Uuid, String, String), (i64, Vec<String>)>,
     policies: BTreeMap<(Uuid, String), Policy>,
     spaces: BTreeMap<(Uuid, String), Uuid>,
     rights: BTreeMap<(Uuid, String), Rights>,
@@ -1258,6 +1316,39 @@ impl MemoryAccState {
 
 #[async_trait]
 impl AccountingStore for MemoryAccountingStore {
+    async fn modules(
+        &self,
+        tenant: Uuid,
+        code: &str,
+        user: &str,
+        change: Option<Update>,
+    ) -> Result<Modules> {
+        let mut store = self.state.write().await;
+        let key = (tenant, code.to_owned());
+        let pin_key = (tenant, code.to_owned(), user.to_owned());
+        let mut state = store.modules.get(&key).cloned().unwrap_or_else(|| Modules {
+            company: code.into(),
+            ..Default::default()
+        });
+        if let Some((version, ids)) = store.pins.get(&pin_key) {
+            state.pin_version = *version;
+            state.pins.clone_from(ids);
+        }
+        if let Some(update) = change {
+            let pins = matches!(update, Update::Pins(..));
+            state.apply(update)?;
+            if pins {
+                store.pins.insert(pin_key, (state.pin_version, state.pins.clone()));
+            } else {
+                store.modules.insert(key, Modules {
+                    company: code.into(), enabled: state.enabled.clone(),
+                    version: state.version, ..Default::default()
+                });
+            }
+        }
+        Ok(state)
+    }
+
     async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy> {
         Ok(self
             .state

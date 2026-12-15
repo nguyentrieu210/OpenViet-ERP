@@ -41,6 +41,7 @@ pub struct Policy {
     pub rules: BTreeMap<String, Vec<ovf_engine::approval::ApprovalLevel>>,
 }
 pub struct DocumentContext {
+    pub company: String,
     pub space: uuid::Uuid,
     pub role: Option<CompanyRole>,
     pub units: Option<UnitGrant>,
@@ -210,6 +211,7 @@ impl AccountingService {
             return Err(Error::Denied);
         }
         Ok(DocumentContext {
+            company: row.code.clone(),
             space: self
                 .store
                 .document_space(actor.tenant_id(), &row.code)
