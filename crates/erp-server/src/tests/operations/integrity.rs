@@ -16,10 +16,10 @@ impl Lab {
                 .unwrap()
         };
         let lab = Lab(app, token("maker"), token("checker"));
-        let emp=lab.new("erp_core/Employee",json!({"employee_code":"E01","full_name":"A","employment_type":"full_time","joined_date":"2026-03-01","active":true})).await;
+        let emp=lab.create_doc("erp_core/Employee",json!({"employee_code":"E01","full_name":"A","employment_type":"full_time","joined_date":"2026-03-01","active":true})).await;
         (lab, emp)
     }
-    async fn new(&self, t: &str, v: Value) -> Value {
+    async fn create_doc(&self, t: &str, v: Value) -> Value {
         create(&self.0, &self.1, t, v).await
     }
     async fn fail(&self, t: &str, v: Value, s: StatusCode) {
@@ -34,12 +34,12 @@ impl Lab {
         .await;
     }
     async fn stock(&self) -> Value {
-        self.new(
+        self.create_doc(
             "inventory/Warehouse",
             json!({"code":"WH","location":"A","name_vi":"Kho"}),
         )
         .await;
-        self.new(
+        self.create_doc(
             "inventory/Item",
             json!({"code":"TP","description_vi":"A","uom":"kg","kind":"Thành phẩm"}),
         )
@@ -56,7 +56,7 @@ async fn claim_total() {
     let mut v = json!({"requester":"E01","claim_date":"2026-12-01","category":"travel","currency":"VND","amount_vnd":"10","items":[{"expense_type":"travel","description":"Xe","qty":2,"amount_vnd":"10000000"}],"justification":"Đi lại"});
     l.fail(t, v.clone(), INVALID).await;
     v["amount_vnd"] = json!("10000000");
-    l.new(t, v.clone()).await;
+    l.create_doc(t, v.clone()).await;
     v["items"][0]["qty"] = json!(0);
     l.fail(t, v, INVALID).await;
 }
@@ -64,7 +64,7 @@ async fn claim_total() {
 async fn attendance_duplicate() {
     let (l, e) = Lab::start().await;
     let t = "hrm/AttendanceLog";
-    l.new(
+    l.create_doc(
         t,
         json!({"employee":"E01","work_date":"2026-03-01","status":"present"}),
     )
@@ -86,7 +86,7 @@ async fn attendance_duplicate() {
 async fn salary_alias() {
     let (l, e) = Lab::start().await;
     let mut v = json!({"employee":"E01","period":"2026-03-01","basis":"Ngày","units":"1","rate":"150000","allowance":"0","deduction":"0"});
-    l.new("payroll/PaySlip", v.clone()).await;
+    l.create_doc("payroll/PaySlip", v.clone()).await;
     v["employee"] = e["id"].clone();
     l.fail("payroll/PaySlip", v, CONFLICT).await;
 }
@@ -98,7 +98,7 @@ async fn incoming_deadline() {
 #[tokio::test]
 async fn asset_date() {
     let (l, _) = Lab::start().await;
-    l.new("assets/FixedAsset",json!({"code":"TS","asset_name":"Máy","acquired_on":"2026-03-10","cost":"1000","depreciated":"0","status_asset":"Đang dùng"})).await;
+    l.create_doc("assets/FixedAsset",json!({"code":"TS","asset_name":"Máy","acquired_on":"2026-03-10","cost":"1000","depreciated":"0","status_asset":"Đang dùng"})).await;
     l.fail(
         "assets/AssetTransfer",
         json!({"asset":"TS","employee":"E01","handover_date":"2026-03-09","location":"A"}),
@@ -128,10 +128,10 @@ async fn quote_customer() {
     let (l, _) = Lab::start().await;
     l.stock().await;
     for name in ["KH1", "KH2"] {
-        l.new("crm/Customer", json!({"code":name,"customer_name":name}))
+        l.create_doc("crm/Customer", json!({"code":name,"customer_name":name}))
             .await;
     }
-    let q=l.new("sales/Quotation",json!({"customer":"KH1","item":"TP","quantity":"2","unit_price":"25","valid_until":"2026-06-01"})).await;
+    let q=l.create_doc("sales/Quotation",json!({"customer":"KH1","item":"TP","quantity":"2","unit_price":"25","valid_until":"2026-06-01"})).await;
     l.approve(&q).await;
     l.fail("sales/SalesOrder",json!({"quotation":q["doc_no"],"customer":"KH2","item":"TP","warehouse":"WH","delivery_date":"2026-05-01","quantity":"2","unit_price":"25"}),INVALID).await;
 }
@@ -165,7 +165,7 @@ async fn master_edits_preserve_attendance_and_still_allow_corrections() {
     let e = l
         .edit(&e, json!({"employee_code":"E2"}), StatusCode::OK)
         .await;
-    l.new(
+    l.create_doc(
         "hrm/AttendanceLog",
         json!({"employee":e["doc_no"],"work_date":"2026-04-01","status":"present"}),
     )
@@ -187,14 +187,14 @@ async fn master_edits_preserve_attendance_and_still_allow_corrections() {
 async fn department_link_added_at_runtime_and_uuid_handover() {
     let (l, e) = Lab::start().await;
     let dep = l
-        .new(
+        .create_doc(
             "erp_core/Department",
             json!({"department_code":"OPS","department_name":"Điều hành"}),
         )
         .await;
-    let asset=l.new("assets/FixedAsset",json!({"department":"OPS","code":"TS","asset_name":"Xe","acquired_on":"2026-03-01","cost":"100000","depreciated":"0","status_asset":"Đang dùng"})).await;
+    let asset=l.create_doc("assets/FixedAsset",json!({"department":"OPS","code":"TS","asset_name":"Xe","acquired_on":"2026-03-01","cost":"100000","depreciated":"0","status_asset":"Đang dùng"})).await;
     l.edit(&dep, json!({"department_code":"B"}), CONFLICT).await;
-    l.new(
+    l.create_doc(
         "assets/AssetTransfer",
         json!({"employee":e["id"],"asset":asset["id"],"handover_date":"2026-03-02","location":"A"}),
     )
