@@ -1,4 +1,5 @@
 mod document_rules;
+mod optional_approval;
 mod relations;
 mod business_apps;
 mod module_guard;
@@ -526,6 +527,7 @@ async fn init_runtimes(
         validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_staging_auth)
             .map_err(std::io::Error::other)?;
         let business = PgDocumentStore::connect(&db_url).await?
+            .with_review_check(optional_approval::linked_cost)
             .with_submitted_rule(inventory::STOCK_RULE).with_related_rules(relations::RULES)
             .with_references(business_apps::reference_catalog()?);
         let doc_store = Arc::new(match env::var("ERP_DIRECTORY_URL") {

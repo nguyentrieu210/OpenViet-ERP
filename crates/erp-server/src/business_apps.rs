@@ -148,6 +148,7 @@ fn embedded_manifests(apps: &Apps) -> Result<Vec<AppManifest>, serde_json::Error
     // Scope all non-child ERP records by the same department link. Older records
     // remain readable to company-wide users until an administrator assigns them.
     for manifest in &mut manifests {
+        crate::optional_approval::register(manifest);
         if manifest.id != "erp_core" && !manifest.dependencies.iter().any(|id|id=="erp_core"){
             manifest.dependencies.push("erp_core".into());
         }

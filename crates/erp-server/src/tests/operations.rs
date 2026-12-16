@@ -545,3 +545,53 @@ async fn leave_and_material_rules_cover_writes_and_approval() {
 }
 
 mod integrity;
+
+#[tokio::test]
+async fn optional_review_preserves_pending_while_new_drafts_follow_policy() {
+    let (app, verifier) = with_apps(RateLimiter::new(120), resolve_apps(Some(SUITE)).unwrap());
+    let tenant = Uuid::new_v4();
+    let issue = |user: &str, role| {
+        let actor = Principal::from_verified(tenant, user.into(), [role]).unwrap();
+        verifier.issue_token(&actor, 300).unwrap()
+    };
+    let admin = issue("owner", Role::Admin);
+    let maker = issue("editor", Role::Editor);
+    let viewer = issue("reader", Role::Viewer);
+    let reviewer = issue("lead", Role::Approver);
+    let settings = "/api/erp/approval-policy?company=OVF-VN";
+    let initial = request(&app, &admin, Method::GET, settings, Value::Null, StatusCode::OK).await;
+    assert_eq!(initial["documents"].as_array().unwrap().len(), 12);
+    assert_eq!(initial["policy"]["rules"], json!({}));
+    request(&app, &maker, Method::GET, settings, Value::Null, StatusCode::FORBIDDEN).await;
+    create(&app, &admin, "erp_core/Employee", json!({
+        "employee_code":"E45","full_name":"Nhân viên A","employment_type":"full_time","active":true
+    })).await;
+    let leave = |day: &str| json!({"employee":"E45","leave_type":"annual","from_date":day,
+        "to_date":day,"days":1,"reason":"Kiểm thử"});
+    let kind = "hrm/LeaveRequest";
+    let row = create(&app, &maker, kind, leave("2028-05-01")).await;
+    let path = format!("/api/docs/{kind}/{}", row["id"].as_str().unwrap());
+    let flow = format!("{path}/workflow");
+    let direct = json!({"action":"confirm_direct","expected_version":1});
+    let actions = request(&app, &maker, Method::GET, &format!("{path}/actions"), Value::Null, StatusCode::OK).await;
+    assert_eq!(actions.as_array().unwrap().len(), 1);
+    assert_eq!(actions[0]["action"], "confirm_direct");
+    request(&app, &viewer, Method::POST, &flow, direct.clone(), StatusCode::FORBIDDEN).await;
+    request(&app, &admin, Method::PUT, settings, json!({"version":0,"rules":{"hrm.LeaveRequest":[]}}), StatusCode::OK).await;
+    request(&app, &maker, Method::POST, &flow, direct.clone(), StatusCode::CONFLICT).await;
+    let actions = request(&app, &maker, Method::GET, &format!("{path}/actions"), Value::Null, StatusCode::OK).await;
+    assert_eq!(actions[0]["action"], "request_approval");
+    request(&app, &maker, Method::POST, &flow, json!({"expected_version":1,"action":"request_approval"}), StatusCode::OK).await;
+    request(&app, &admin, Method::PUT, settings, json!({"version":1,"rules":{}}), StatusCode::OK).await;
+    request(&app, &maker, Method::POST, &flow, json!({"expected_version":2,"action":"confirm_direct"}), StatusCode::CONFLICT).await;
+    let approved = request(&app, &reviewer, Method::POST, &flow, json!({"expected_version":2,"action":"approve"}), StatusCode::OK).await;
+    assert_eq!(approved["workflow_state"], "approved");
+    let next = create(&app, &maker, kind, leave("2028-05-02")).await;
+    let path = format!("/api/docs/{kind}/{}/workflow", next["id"].as_str().unwrap());
+    let result = request(&app, &maker, Method::POST, &path, direct, StatusCode::OK).await;
+    assert_eq!(result["status"], "submitted");
+    assert_eq!(result["workflow_state"], "confirmed");
+    assert_eq!(result["updated_by"], "editor");
+    assert_eq!(result["version"], 2);
+    request(&app, &reviewer, Method::POST, &path, json!({"expected_version":2,"action":"cancel","comment":"Sửa ngày"}), StatusCode::OK).await;
+}

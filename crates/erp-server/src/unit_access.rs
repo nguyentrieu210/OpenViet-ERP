@@ -4,14 +4,7 @@ use ovf_engine::{approval::ApprovalRule, platform::RecordScope, ListQuery};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-const AMOUNTS: &[(&str, &str, &str)] = &[
-    ("purchasing", "PurchaseOrder", "amount"),
-    ("sales", "SalesOrder", "amount"),
-    ("sales", "Quotation", "amount"),
-    ("inventory", "StockMovement", "amount"),
-    ("payroll", "PaySlip", "net"),
-    ("erp_core", "ExpenseClaim", "amount_vnd"),
-];
+use crate::optional_approval::TYPES;
 
 fn invalid(message: &str) -> ApiError {
     map_accounting_error(AccountingError::Validation(message.into()))
@@ -153,16 +146,22 @@ async fn restrict(
 }
 
 fn rules(policy: Policy) -> Vec<ApprovalRule> {
-    AMOUNTS
+    TYPES
         .iter()
         .filter_map(|(app, doctype, amount)| {
-            let levels = policy.rules.get(&format!("{app}.{doctype}"))?;
+            // Missing key: no review. Present empty list: require the original
+            // role workflow. Nonempty lists preserve the existing amount policy.
+            let levels = match policy.rules.get(&format!("{app}.{doctype}")) {
+                None => vec![],
+                Some(levels) if levels.is_empty() => return None,
+                Some(levels) => levels.clone(),
+            };
             Some(ApprovalRule {
                 app: app.to_string(),
                 doctype: doctype.to_string(),
                 amount_field: amount.to_string(),
                 version: policy.version,
-                levels: levels.clone(),
+                levels,
             })
         })
         .collect()
@@ -256,12 +255,12 @@ pub(super) async fn read_policy(
         .map_err(map_accounting_error)?;
     let mut documents = vec![];
     for doc in rt.documents.service.enabled_doctypes(ctx.space).await? {
-        if AMOUNTS
+        if let Some((_, _, field)) = TYPES
             .iter()
-            .any(|(app, kind, _)| doc.app == *app && doc.metadata.name == *kind)
+            .find(|(app, kind, _)| doc.app == *app && doc.metadata.name == *kind)
         {
             documents.push(
-                json!({"id":format!("{}.{}",doc.app,doc.metadata.name),"name":doc.metadata.label}),
+                json!({"id":format!("{}.{}",doc.app,doc.metadata.name),"name":doc.metadata.label,"amount":!field.is_empty()}),
             );
         }
     }
@@ -277,9 +276,9 @@ pub(super) async fn save_policy(
     let actor = admin(rt, &headers).await?;
     let members = rt.documents.service.list_tenant_users(&actor).await?;
     for (doc, levels) in &policy.rules {
-        if !AMOUNTS
+        if !TYPES
             .iter()
-            .any(|(app, kind, _)| *doc == format!("{app}.{kind}"))
+            .any(|(app, kind, field)| *doc == format!("{app}.{kind}") && (levels.is_empty() || !field.is_empty()))
         {
             return Err(invalid("Loại chứng từ chưa hỗ trợ phân cấp."));
         }
