@@ -11,7 +11,7 @@ use crate::store::{
 use chrono::NaiveDate;
 use ovf_engine::Principal;
 use rust_decimal::Decimal;
-use std::{collections::BTreeMap, str::FromStr, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
 pub(crate) fn validate_code(raw: &str, field: &str) -> Result<String> {
@@ -51,11 +51,12 @@ fn journal_key(key: Option<String>) -> Result<Option<String>> {
 
 fn parse_non_negative_decimal(raw: &str, field: &str) -> Result<Decimal> {
     let trimmed = raw.trim();
-    let val = Decimal::from_str(trimmed)
+    let val = Decimal::from_str_exact(trimmed)
         .map_err(|_| AccountingError::Validation(format!("invalid decimal for {field}")))?;
-    if val.is_sign_negative() || val.scale() > 4 {
+    // Match numeric(20,4) before aggregation. Even 200 maximal lines fit Decimal.
+    if val.is_sign_negative() || val.scale() > 4 || val >= Decimal::from(10_000_000_000_000_000_i64) {
         return Err(AccountingError::Validation(format!(
-            "{field} must be non-negative with scale <= 4"
+            "{field} must be non-negative and fit numeric(20,4)"
         )));
     }
     Ok(val.normalize())

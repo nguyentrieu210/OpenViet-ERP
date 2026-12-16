@@ -31,7 +31,7 @@ ERP_APPS=accounting,people,attendance,expenses,gis-expenses,digital-office,payro
 
 Tiền lương và tài sản dùng danh mục nhân viên. Ngoài quản trị viên, người xem và người xử lý bảng lương cần vai trò nghiệp vụ `payroll` cùng quyền thao tác tương ứng. Tạo một phiếu cho mỗi nhân viên và ngày đầu kỳ. Thực lĩnh bằng số đơn vị nhân đơn giá, cộng phụ cấp và trừ khấu trừ. Doanh nghiệp nhập các khoản này bằng đồng Việt Nam. Chưa tự lấy ngày công, tính bảo hiểm hay thuế. Người phê duyệt phải khác người lập.
 
-Đơn mua, đơn bán và lệnh sản xuất tham chiếu danh mục kho. Mỗi chứng từ mua bán hiện ghi một mặt hàng. Nhập phiếu kho riêng khi thực nhận hoặc thực giao. Báo cáo `GET /api/erp/inventory/balances` cộng nhập và trừ xuất từ tối đa 10.000 phiếu đã duyệt mà người dùng được xem. Bấm **Cập nhật tồn kho** sau khi duyệt. Báo cáo không giữ chỗ, không chặn tồn âm và không tự ghi sổ cái. Khấu hao lũy kế do kế toán cung cấp. Tắt phân hệ bằng cách bỏ mã trong cấu hình và khởi động lại API sau khi xử lý các ứng dụng phụ thuộc.
+Đơn mua, đơn bán và lệnh sản xuất tham chiếu danh mục kho. Mỗi chứng từ mua bán hiện ghi một mặt hàng. Nhập phiếu kho riêng khi thực nhận hoặc thực giao. Báo cáo `GET /api/erp/inventory/balances` cộng nhập và trừ xuất từ tối đa 10.000 phiếu đã duyệt mà người dùng được xem. Bấm **Cập nhật tồn kho** sau khi duyệt. Phiếu nháp không giữ chỗ. Khi duyệt hoặc hủy, máy chủ kiểm tra lại tồn theo thứ tự ngày, kho, mặt hàng và lô để ngăn âm kho. Ghi sổ cái là bước riêng. Khấu hao lũy kế do kế toán cung cấp. Tắt phân hệ bằng cách bỏ mã trong cấu hình và khởi động lại API sau khi xử lý các ứng dụng phụ thuộc.
 
 Chạy `node scripts/test-erp-apps-local.mjs --suite` sau khi dựng web và API để kiểm tra danh mục mở rộng bằng tài khoản tạm trong bộ nhớ.
 
@@ -43,6 +43,8 @@ Mặc định máy chủ bật cả sáu ứng dụng. Đặt biến môi trư�
 - Máy chủ chỉ đăng ký biểu mẫu và tuyến API chuyên biệt của các ứng dụng đã bật. Tắt ứng dụng giữ nguyên dữ liệu lưu trong PostgreSQL. Cấu hình áp dụng cho toàn bộ tiến trình API. Vẫn cần phân quyền người dùng, tổ chức và hồ sơ ở máy chủ.
 - API và web cần phát hành cùng phiên bản. Web đọc danh sách từ `GET /api/erp/apps`. Mã ứng dụng trên thanh điều hướng khác với vùng tên lưu trữ. Khi bật đủ sáu ứng dụng, `/api/health` báo ba nhóm metadata gồm `erp_core`, `hrm` và `digital_office`. Kế toán và GIS có dịch vụ riêng. Các định nghĩa chi phí trong `modules/expenses/doctypes.json` được ghép vào `erp_core` để giữ nguyên mã phiếu, dòng chi, quyền và tham chiếu GIS.
 - Mã giao diện nằm trong OpenViet-Framework tại `apps/web/src/erp`. Lệnh `corepack pnpm build` tải commit `frameworkWeb` từ `package.json`, kiểm tra mã commit và dùng lockfile của Framework để dựng giao diện ERP. Thư mục `apps/web/dist` chỉ chứa kết quả dựng. Khi thay đổi giao diện, sửa trong Framework rồi kiểm thử với API trước khi cập nhật commit được ghim.
+
+Đơn nghỉ phép cần số ngày nguyên dương trong khoảng ngày đã chọn, tính cả hai đầu. Có thể nhập ít ngày hơn nếu có ngày nghỉ xen kẽ. Gửi qua quy trình trước khi người khác duyệt. Hủy qua quy trình và ghi lý do. Với định mức sản xuất, chọn thành phẩm và nguyên liệu khác nhau. Báo cáo sản lượng không tự xuất kho.
 
 ## Kiểm thử cục bộ
 
@@ -74,3 +76,33 @@ Báo cáo tính lại từ các phiếu theo ngày ghi nhận, sau đó theo th�
 Trong **Kế toán & Sổ cái → Đối chiếu kho và sổ cái**, chọn các tài khoản tài sản bằng VND đã phát sinh để so sánh với giá trị kho cuối kỳ. Phần đối chiếu cần bật cả hai phân hệ. Số dư sổ là Nợ trừ Có đến ngày cuối kỳ. Chênh lệch là tồn cuối trừ số dư các tài khoản được chọn. Bộ lọc và tìm kiếm chỉ thay đổi các dòng trong bảng và tệp CSV. Khi bị giới hạn quyền theo đơn vị, số liệu kho có thể chỉ là một phần số liệu của công ty. Cần kiểm tra phạm vi trước khi kết luận.
 
 Hai nguồn được đọc độc lập. Hãy làm mới nếu có thay đổi trong lúc đối chiếu. Báo cáo không tạo bút toán, không thay thế bước khóa sổ và không tự khớp từng chứng từ. Giới hạn hiện tại là 10.000 phiếu đã duyệt trong phạm vi được đọc, kể cả phiếu trước kỳ.
+
+## Liên kết chứng từ trong bản thử ERP 005
+
+- **Nhân sự** mở hồ sơ nhân viên đang làm việc rồi chọn Chấm công hoặc Lập đơn nghỉ. Mỗi ngày có một trạng thái cho một người. Sửa dòng hiện có nếu nhập sai. Đổi mã chọn sang số hồ sơ không tạo được phiếu lương thứ hai cùng kỳ.
+- **Đề nghị thanh toán** nhập thành tiền từng dòng, số lượng dương và tổng bằng đúng tổng các dòng. Ví dụ đi lại hai lượt có tổng 40.000 đồng, thêm tiền ăn 60.000 đồng thì đề nghị 100.000 đồng.
+- **Khách hàng** mở khách, chọn Tạo cơ hội hoặc Ghi liên hệ. Từ báo giá đã duyệt chọn Lập đơn từ báo giá. Giữ nguyên khách, hàng và đơn giá. Nhập kho giao, ngày giao và số lượng không vượt báo giá. Không tự phát sinh thanh toán.
+- **Mua hàng** mở nhà cung cấp và chọn Lập đơn mua. Trên đơn đã duyệt chọn Tạo phiếu nhập. Bán hàng tương tự với phiếu xuất. Dùng mã hàng, mã kho và số đơn đầy đủ do hệ thống cấp. Không dùng UUID làm số đơn. Nếu hai người cùng nhập hoặc xuất vượt lượng còn lại, người sau cần làm mới và đối chiếu. Cùng một lô có tên trong cùng kho và mã hàng chỉ dùng một hạn khi có khai báo.
+- **Sản xuất** mở lệnh đã duyệt và chọn Ghi sản lượng. Số lượng đạt cộng dồn tối đa bằng kế hoạch. Ghi riêng số loại. Khi cần hủy lệnh, xử lý báo cáo đã duyệt trước.
+- **Tài sản** mở thẻ tài sản rồi chọn Lập bàn giao. Chọn ngày không trước ngày mua hoặc ngày nhân viên vào làm. Tài sản đã thanh lý không được bàn giao.
+- **Kế toán** chỉ ghi sổ từ nguồn đã đối chiếu. Đảo chứng từ sai theo quyền trước khi xử lý chứng từ kho phụ thuộc. **Văn phòng số** xem [quy trình văn bản](digital-office.md).
+
+Bản thử dùng dữ liệu mẫu. Kiểm tra các mã danh mục, liên kết cũ và bản trùng trước khi nâng cấp. Không đổi mã danh mục đang được sử dụng. Không tự sửa hay gộp dữ liệu cũ. Khi có hơn 10.000 hồ sơ cùng nhóm cần đối chiếu, dịch vụ từ chối thao tác. Tách điều tra và hỗ trợ vận hành trước khi tiếp tục.
+
+### Sửa danh mục đã có chứng từ
+
+Trong bản thử 032, có thể đổi mã khi chưa sử dụng. Khi còn hồ sơ liên kết, hãy giữ mã và sửa tên hoặc mô tả. Quy tắc áp dụng cho mã nhân viên, đơn vị, chức danh, kho, hàng, khách, nhà cung cấp và tài sản. Liên kết bằng UUID hoặc số hồ sơ cũng được tính, kể cả bản nháp, chứng từ đã hủy còn lưu và phân hệ tạm tắt. Khi có xung đột, tải lại bản ghi trước khi sửa tiếp. Không dùng mã trùng số hồ sơ hay UUID của bản ghi khác.
+
+Ngày vào làm không được dời qua ngày công hoặc bàn giao có hiệu lực. Ngày ghi tăng tài sản không được dời qua ngày bàn giao có hiệu lực. Các kiểm tra áp dụng cho trường Link cấp hồ sơ của phân hệ ERP tích hợp, gồm trường phòng ban tự thêm. Trường văn bản tự do, dữ liệu đã đưa vào thùng rác và liên kết do bên ngoài khai báo nằm ngoài kiểm tra này. Không tự sửa lại lịch sử. Kiểm tra mã trùng, số hồ sơ có thể trùng mã và liên kết thiếu trước khi chuyển dữ liệu.
+
+### Khi không nhận được phản hồi lưu trên biểu mẫu chứng từ
+
+- Nếu đang tạo mới, giữ nguyên biểu mẫu và bấm lưu lại khi có mạng. Với phiếu kho từ đơn hàng, kiểm tra số phiếu chờ trước khi duyệt. Nếu dữ liệu hoặc quyền đã đổi, kiểm tra danh sách trước khi tạo lại.
+- Nếu đang sửa và gặp xung đột hoặc mất kết nối, chọn **Đối chiếu**. Nếu phiên bản vẫn như cũ, kiểm tra nội dung rồi lưu lại. Khi đã có bản mới, xác nhận nạp để thay phần đang nhập hoặc hủy để giữ nội dung trên màn hình. Chỉ nạp bản mà tài khoản còn quyền đọc.
+- Nội dung chờ xử lý nằm trong bộ nhớ của phiên. Khi đổi công ty, đăng xuất hoặc tải lại trang, kiểm tra danh sách và lịch sử trước khi thao tác lại. Quy trình trên áp dụng cho biểu mẫu chứng từ, không tự động gửi lại lệnh duyệt hay ghi sổ.
+
+### Khi mất phản hồi ở Bút toán nhật ký
+
+- **Lập nháp**. Giữ nguyên phiên và bấm Lưu bút toán nháp lần nữa. Nếu đã đóng hộp thoại, chọn Mở nháp chờ xác nhận. Nếu cần thay nội dung, kiểm tra nhật ký trước khi bỏ bản đang nhập. Bỏ nội dung trên màn hình không xóa chứng từ đã lưu.
+- **Ghi hoặc đảo sổ**. Chọn Đối chiếu bút toán để xem trạng thái hiện tại. Hệ thống chỉ đọc. Kiểm tra số gốc, số đảo và sổ cái trước khi quyết định thao tác tiếp. Nếu quyền đã thay đổi, liên hệ quản trị viên để kiểm tra.
+- Trạng thái chờ chỉ giữ trong bộ nhớ phiên. Khi tải lại trang, đổi công ty hay đăng xuất, kiểm tra nhật ký và sổ cái trước khi lập mới. Danh sách gần nhất trên PostgreSQL hiển thị tối đa 100 bút toán.

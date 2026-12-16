@@ -1,3 +1,5 @@
+mod document_rules;
+mod relations;
 mod business_apps;
 mod module_guard;
 mod module_settings;
@@ -145,6 +147,24 @@ async fn list_journals(
         .await
         .map_err(map_accounting_error)?;
     Ok(Json(rows))
+}
+
+// Reconcile a lost posting receipt even when it is outside the last 100 entries.
+// The typed service checks both the tenant and the current company grant.
+async fn read_journal(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(q): Query<CompanyQuery>,
+) -> Result<Response, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    let journal = rt
+        .service
+        .read_journal(&actor, &q.company, id)
+        .await
+        .map_err(map_accounting_error)?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(journal)).into_response())
 }
 
 async fn create_journal(
@@ -393,6 +413,7 @@ fn build_accounting_router(state: AccountingState) -> Router {
                 .post(create_journal)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
+        .route("/api/accounting/journals/{id}", get(read_journal))
         .route(
             "/api/accounting/journals/{id}/post",
             post(post_journal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
@@ -504,7 +525,9 @@ async fn init_runtimes(
     if let Some(db_url) = db_url {
         validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_staging_auth)
             .map_err(std::io::Error::other)?;
-        let business = PgDocumentStore::connect(&db_url).await?;
+        let business = PgDocumentStore::connect(&db_url).await?
+            .with_submitted_rule(inventory::STOCK_RULE).with_related_rules(relations::RULES)
+            .with_references(business_apps::reference_catalog()?);
         let doc_store = Arc::new(match env::var("ERP_DIRECTORY_URL") {
             Ok(url) => business.with_directory(&url).await?,
             Err(env::VarError::NotPresent) => business,
@@ -519,8 +542,7 @@ async fn init_runtimes(
         if migrate { acc_store.migrate().await?; }
         let documents = DocumentRuntime {
             service: Arc::new(
-                DocumentService::new(registry, doc_authz.clone(), doc_store.clone())
-                    .with_required_workflows(business_apps::REQUIRE_WORKFLOW)
+                document_rules::configure(DocumentService::new(registry, doc_authz.clone(), doc_store.clone()))
                     .with_blobs(blobs),
             ),
             verifier: verifier.clone(),
@@ -565,8 +587,13 @@ async fn init_runtimes(
         );
         let documents = DocumentRuntime {
             service: Arc::new(
-                DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
-                    .with_required_workflows(business_apps::REQUIRE_WORKFLOW)
+                document_rules::configure(DocumentService::new(
+                    registry, doc_authz,
+                    Arc::new(MemoryDocumentStore::new()
+                        .with_submitted_rule(inventory::STOCK_RULE)
+                        .with_related_rules(relations::RULES)
+                        .with_references(business_apps::reference_catalog()?)),
+                ))
                     .with_blobs(blobs),
             ),
             verifier,
@@ -666,11 +693,14 @@ mod tests {
         let verifier =
             Hs256JwtVerifier::new(TEST_SECRET, DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
         let documents = DocumentRuntime {
-            service: Arc::new(DocumentService::new(
+            service: Arc::new(document_rules::configure(DocumentService::new(
                 registry.clone(),
                 Arc::new(CedarAuthorizer::new().unwrap().require_app_role("payroll", "payroll")),
-                Arc::new(MemoryDocumentStore::new()),
-            ).with_required_workflows(business_apps::REQUIRE_WORKFLOW)),
+                Arc::new(MemoryDocumentStore::new()
+                    .with_submitted_rule(inventory::STOCK_RULE)
+                    .with_related_rules(relations::RULES)
+                    .with_references(business_apps::reference_catalog().unwrap())),
+            ))),
             verifier: Arc::new(verifier.clone()),
             backend: "memory",
             auth_mode: "hs256_dev",
@@ -921,6 +951,29 @@ mod tests {
         assert_eq!(res.status(), StatusCode::CREATED);
         let draft = json_body(res).await;
         let je_id = draft["id"].as_str().unwrap().to_string();
+
+        let other_token = verifier
+            .issue_token(
+                &Principal::from_verified(Uuid::new_v4(), "other".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        for (token, expected) in [
+            (Some(&approver_token), StatusCode::OK),
+            (Some(&other_token), StatusCode::NOT_FOUND),
+            (None, StatusCode::UNAUTHORIZED),
+        ] {
+            let mut req = Request::get(format!("/api/accounting/journals/{je_id}?company=OVF-VN"));
+            if let Some(value) = token {
+                req = req.header(header::AUTHORIZATION, format!("Bearer {value}"));
+            }
+            let result = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(result.status(), expected);
+            if expected == StatusCode::OK {
+                assert_eq!(result.headers()[header::CACHE_CONTROL], "private, no-store");
+                assert_eq!(json_body(result).await, draft);
+            }
+        }
 
         let res = app
             .clone()

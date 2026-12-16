@@ -1,0 +1,1 @@
+Cập nhật ERP đã được chủ dự án yêu cầu đưa lên live. Kiểm tra nhánh thực tế và giữ các thay đổi song song. Rà cả hợp đồng nguồn, quyền và giao diện máy tính. Dùng dữ liệu giả để thử riêng. Không đồng bộ dữ liệu mẫu, không mở thêm chức năng GIS. Tách quyết định phát hành 1.0 khỏi lần cập nhật này. Dừng theo yêu cầu của chủ dự án.
