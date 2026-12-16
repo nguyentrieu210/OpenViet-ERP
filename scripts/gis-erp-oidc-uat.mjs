@@ -241,7 +241,7 @@ try {
     await editorContext.close();
     console.log('PASS: an editor with a read share cannot attach to a draft owned by someone else');
   }
-  await erpPage.getByRole('navigation', { name: 'Phân hệ và DocType' }).getByRole('button', { name: /Chi khảo sát GIS/ }).click();
+  await erpPage.getByRole('navigation', { name: 'Phân hệ và DocType' }).getByRole('button', { name: 'Chi khảo sát GIS', exact: true }).click();
   const claimPicker = erpPage.getByLabel(/Phiếu đề nghị thanh toán/);
   const projectPicker = erpPage.getByLabel(/Dự án GIS/);
   await expect(claimPicker).toHaveValue('');

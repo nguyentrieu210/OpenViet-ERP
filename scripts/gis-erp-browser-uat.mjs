@@ -172,6 +172,8 @@ try {
   const gisExpense = modules.getByRole('button', { name: 'Chi khảo sát GIS', exact: true });
   await accounting.click();
   await modules.getByRole('button', { name: 'Bút toán nhật ký', exact: true }).click();
+  await expect(erpPage).toHaveTitle(/^Bút toán nhật ký /);
+  await expect(modules.getByRole("button", { name: "Đối chiếu kho và sổ cái", exact: true })).toHaveCount(0);
   const memo = erpPage.getByPlaceholder('Diễn giải bút toán...');
   const newJournal = erpPage.getByRole('button',{name:'+ Tạo mới',exact:true});
   await newJournal.click();
