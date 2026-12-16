@@ -30,6 +30,7 @@ use BusinessApp::*;
 
 pub(crate) type Apps = BTreeSet<BusinessApp>;
 pub(crate) const REQUIRE_WORKFLOW: &[&str] = &[
+    "hrm",
     "digital_office",
     "erp_core",
     "payroll",
@@ -175,7 +176,7 @@ pub(crate) fn build_erp_registry(apps: &Apps) -> Result<AppRegistry, Box<dyn Err
 }
 
 // Framework's generic lifecycle endpoints change status without evaluating
-// workflow transitions. Require the workflow for office types that define one.
+// workflow transitions. Require the workflow for ERP types that define one.
 pub(crate) async fn office_lifecycle(
     State(registry): State<Arc<AppRegistry>>,
     mut req: Request,
@@ -212,6 +213,23 @@ pub(crate) async fn office_lifecycle(
         }
     }
     next.run(req).await
+}
+
+/// Hiding a module must not let a master edit invalidate its stored records.
+/// This second catalog only supplies constraints. It grants no routes or roles.
+pub(crate) fn reference_catalog() -> Result<ovf_engine::store::ReferenceCatalog, Box<dyn Error>> {
+    let all = Apps::from([
+        People, Attendance, Payroll, Expenses, DigitalOffice, Inventory, Crm,
+        Purchasing, Sales, Manufacturing, Assets,
+    ]);
+    let mut registry = AppRegistry::default();
+    registry.register_all(embedded_manifests(&all)?)?;
+    let mut refs = ovf_engine::store::ReferenceCatalog::new(&registry);
+    refs.protect_date(("hrm", "AttendanceLog"), "employee", "work_date", "joined_date")?;
+    let handover = ("assets", "AssetTransfer");
+    refs.protect_date(handover, "employee", "handover_date", "joined_date")?;
+    refs.protect_date(handover, "asset", "handover_date", "acquired_on")?;
+    Ok(refs)
 }
 
 #[cfg(test)]

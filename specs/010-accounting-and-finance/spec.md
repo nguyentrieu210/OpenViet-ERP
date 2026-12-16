@@ -22,7 +22,7 @@ A tenant may contain several company ledgers. Authorized users select a ledger o
 
 ## Journal entries and ledger invariants
 
-- Monetary quantities use exact `rust_decimal::Decimal` strings (never binary floating-point). Each line declares non-negative `debit` and `credit` where exactly one side is strictly positive (`> 0`) and the other is `0`.
+- Journal amounts must fit numeric(20,4) before summation, without rounding input to fit. Monetary quantities use exact `rust_decimal::Decimal` strings (never binary floating-point). Each line declares non-negative `debit` and `credit` where exactly one side is strictly positive (`> 0`) and the other is `0`.
 - A `JournalEntry` requires at least 2 lines, valid ISO `posting_date` (`YYYY-MM-DD`), explicit `currency` matching all referenced active accounts in the same `(tenant_id, company_code)`, and balanced totals: `sum(debit) == sum(credit) > 0`.
 - Entries start as `draft` (`version = 1`) with optional `idempotency_key` scoped to `(tenant_id, company_code)`.
 - Draft creation and reversal share the same key space. Keys are trimmed, blank keys are absent and nonblank keys have at most 200 characters. Matching draft requests, including concurrent retries, return one journal with its current status. A match requires the same creator, posting date, currency, memo and ordered lines after normalization. Reusing a key with different input or for a different operation returns a conflict. Rejected writes do not reserve keys.
@@ -34,3 +34,10 @@ A tenant may contain several company ledgers. Authorized users select a ledger o
 
 - All accounting tables (`ovf_acc.account`, `ovf_acc.journal_entry`, `ovf_acc.journal_line`, `ovf_acc.gl_entry`, `ovf_acc.naming_counter`, `ovf_acc.outbox`) enforce `ENABLE + FORCE ROW LEVEL SECURITY` by `app.tenant_id`.
 - Cedar policy (`crates/accounting/policies/accounting.cedar`) is deny-by-default: `viewer` (`read`, `list`, `report`), `editor` (`read`, `list`, `report`, `create_draft`), `approver` (`read`, `list`, `report`, `post`, `reverse`), `admin` (all actions including `manage_accounts`). Cross-tenant access is unconditionally forbidden.
+
+## Related employee expense requests
+An employee request uses whole positive VND. Quantity is a positive integer. Each row carries a line total, not a unit price. The header must equal the exact sum of the rows before entering approval routing. Rejected input must not reserve a submission key. This is separate from posting an accounting journal and from the SPEC 021 reference runtime.
+
+## Interrupted manual journal writes (039)
+
+A manual draft retry uses the original key and ordered lines. A new intentional draft receives its own key. The ledger does not assume that a lost receipt authorizes a second posting or reversal. GET /api/accounting/journals/{id}?company=CODE retrieves a single entry independently of the latest 100 entries, requiring the authenticated tenant and current company read access. Never cache that response. Reconcile the original and offset by their reciprocal identifiers. Posted lines stay immutable.

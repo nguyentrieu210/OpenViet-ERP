@@ -448,3 +448,100 @@ async fn inventory_uses_approved_movements_and_shared_masters() {
     .await;
     assert_eq!(elsewhere["rows"], json!([]));
 }
+
+#[tokio::test]
+async fn stock_rejects_shortage_by_lot_and_date_and_protects_consumed_receipts() {
+    let (app, verifier) = with_apps(RateLimiter::new(160), resolve_apps(Some(SUITE)).unwrap());
+    let tenant = Uuid::new_v4();
+    let issue = |user: &str| {
+        verifier.issue_token(
+            &Principal::from_verified(tenant, user.into(), [Role::Admin]).unwrap(),
+            300,
+        ).unwrap()
+    };
+    let author = issue("author");
+    let reviewer = issue("reviewer");
+    create(&app, &author, "inventory/Warehouse",
+        json!({"code":"WH1","name_vi":"Kho A","location":"A"})).await;
+    create(&app, &author, "inventory/Item",
+        json!({"code":"V1","description_vi":"Vật tư","uom":"kg","kind":"Nguyên liệu"})).await;
+    let root = "inventory/StockMovement";
+    let mut receipt = String::new();
+    for (direction, lot, date, qty, allowed) in [
+        ("Nhập", "A", "2026-12-02", "7", true),
+        ("Xuất", "B", "2026-12-02", "1", false),
+        ("Xuất", "A", "2026-12-01", "1", false),
+        ("Xuất", "A", "2026-12-03", "5", true),
+        ("Xuất", "A", "2026-12-03", "5", false),
+        ("Xuất", "A", "2026-12-02", "2.1", false),
+        ("Xuất", "A", "2026-12-03", "2", true),
+    ] {
+        let doc = create(&app, &author, root, json!({
+            "warehouse":"WH1","item":"V1","posting_date":date,"direction":direction,
+            "quantity":qty,"unit_price":"100000","lot_no":lot,"reference":"QA"
+        })).await;
+        let path = format!("/api/docs/{root}/{}/workflow", doc["id"].as_str().unwrap());
+        if direction == "Nhập" {
+            receipt = path.clone();
+        }
+        request(&app, &author, Method::POST, &path,
+            json!({"expected_version":1,"action":"request_approval"}), StatusCode::OK).await;
+        let status = if allowed { StatusCode::OK } else { StatusCode::CONFLICT };
+        request(&app, &reviewer, Method::POST, &path,
+            json!({"expected_version":2,"action":"approve"}), status).await;
+        if !allowed {
+            // The failed transition must not bump the version or change the state.
+            request(&app, &reviewer, Method::POST, &path,
+                json!({"expected_version":2,"action":"reject","comment":"Kiểm tra tồn"}),
+                StatusCode::OK).await;
+        }
+    }
+    request(&app, &reviewer, Method::POST, &receipt,
+        json!({"expected_version":3,"action":"cancel","comment":"Thử hủy"}),
+        StatusCode::CONFLICT).await;
+    let balance = request(&app, &author, Method::GET, "/api/erp/inventory/balances",
+        Value::Null, StatusCode::OK).await;
+    assert_eq!(balance["movements"], 3);
+    assert_eq!(balance["rows"][0]["quantity"], "0");
+}
+
+#[tokio::test]
+async fn leave_and_material_rules_cover_writes_and_approval() {
+    let (app, verifier) = with_apps(RateLimiter::new(100), resolve_apps(Some(SUITE)).unwrap());
+    let tenant = Uuid::new_v4();
+    let issue = |user: &str, role| {
+        let actor = Principal::from_verified(tenant, user.into(), [role]).unwrap();
+        verifier.issue_token(&actor, 300).unwrap()
+    };
+    let admin = issue("author", Role::Admin);
+    let reviewer = issue("reviewer", Role::Approver);
+    create(&app, &admin, "erp_core/Employee", json!({
+        "employee_code":"E01","full_name":"Nhân viên A","employment_type":"full_time","active":true
+    })).await;
+    let leave = |to: &str, days: i64| json!({
+        "employee":"E01","leave_type":"annual","from_date":"2028-02-28",
+        "to_date":to,"days":days,"reason":"Việc gia đình"
+    });
+    let doc = create(&app, &admin, "hrm/LeaveRequest", leave("2028-03-01", 3)).await;
+    let path = format!("/api/docs/hrm/LeaveRequest/{}", doc["id"].as_str().unwrap());
+    request(&app, &reviewer, Method::POST, &format!("{path}/submit"),
+        json!({"expected_version":1}), StatusCode::CONFLICT).await;
+    for data in [leave("2028-02-27", 1), leave("2028-03-01", 0), leave("2028-03-01", 4)] {
+        request(&app, &admin, Method::POST, "/api/docs/hrm/LeaveRequest",
+            json!({"data":data}), StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
+    approve_trade(&app, &admin, &reviewer, &doc).await;
+    request(&app, &reviewer, Method::POST, &format!("{path}/cancel"),
+        json!({"expected_version":3}), StatusCode::CONFLICT).await;
+    for code in ["TP", "NVL"] {
+        create(&app, &admin, "inventory/Item",
+            json!({"code":code,"description_vi":code,"uom":"kg","kind":"Nguyên liệu"})).await;
+    }
+    request(&app, &admin, Method::POST, "/api/docs/manufacturing/MaterialRequirement",
+        json!({"data":{"product":"TP","material":"TP","consumption":"1"}}),
+        StatusCode::UNPROCESSABLE_ENTITY).await;
+    create(&app, &admin, "manufacturing/MaterialRequirement",
+        json!({"product":"TP","material":"NVL","consumption":"1.5"})).await;
+}
+
+mod integrity;

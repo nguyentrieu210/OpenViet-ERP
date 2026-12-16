@@ -97,6 +97,42 @@ impl Lot {
     }
 }
 
+/// Check the entire affected lot in the report's posting order. A later receipt
+/// cannot cover an earlier issue, even if the closing quantity is positive.
+pub(crate) const STOCK_RULE: ovf_engine::store::SubmittedSetRule = ovf_engine::store::SubmittedSetRule {
+    app: "inventory",
+    doctype: "StockMovement",
+    group_by: &["warehouse", "item"],
+    validate: validate_movement,
+};
+
+fn validate_movement(
+    current: &ovf_engine::DocumentRecord,
+    next: DocumentState,
+    mut other: Vec<ovf_engine::DocumentRecord>,
+) -> Result<(), EngineError> {
+    let lot_no = |d: &Value| d["lot_no"].as_str().unwrap_or_default().trim().to_owned();
+    let target = lot_no(&current.data);
+    other.retain(|d| lot_no(&d.data) == target);
+    if next == DocumentState::Submitted {
+        other.push(current.clone());
+    }
+    sort_movements(&mut other);
+    let mut lot = Lot::default();
+    for doc in other {
+        lot.apply(&doc.data, true)?;
+        if next == DocumentState::Submitted && !target.is_empty() && lot.mixed_expiry {
+            return Err(EngineError::Conflict("Cùng lô nhưng khác hạn dùng.".into()));
+        }
+        if lot.shortage {
+            return Err(EngineError::Conflict(
+                "Không đủ tồn của lô tại thời điểm xuất. Hãy kiểm tra ngày và số lượng nhập xuất.".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn sort_movements(docs: &mut [ovf_engine::DocumentRecord]) {
     docs.sort_unstable_by(|a, b| {
         let key = |d: &ovf_engine::DocumentRecord| (d.created_at, d.id);

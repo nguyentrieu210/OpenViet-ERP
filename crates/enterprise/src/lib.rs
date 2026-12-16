@@ -96,7 +96,7 @@ pub struct Approval {
 }
 
 pub fn vnd(raw: &str) -> Result<Decimal> {
-    let value = Decimal::from_str(raw).map_err(|_| Error::Amount)?;
+    let value = Decimal::from_str_exact(raw).map_err(|_| Error::Amount)?;
     if value.fract() != Decimal::ZERO
         || value <= Decimal::ZERO
         || value > Decimal::from(1_000_000_000_000_i64)
@@ -326,8 +326,9 @@ mod tests {
     #[test]
     fn exact_vnd_and_bounds() {
         assert_eq!(vnd("10000000.00").unwrap(), Decimal::from(10_000_000));
-        for bad in ["0", "-1", "1.25", "1000000000001", "NaN"] {
-            assert!(vnd(bad).is_err());
+        for bad in ["0", "-1", "1.25", "1000000000001", "NaN",
+            "1.00000000000000000000000000001", "9999999.999999999999999999999999999999"] {
+            assert!(vnd(bad).is_err(), "unexpected amount {bad}");
         }
         assert_eq!(
             Decimal::from_str("0.1").unwrap() + Decimal::from_str("0.2").unwrap(),
@@ -412,5 +413,56 @@ mod tests {
             approval_role(vnd("1000000000000").unwrap()).await.unwrap(),
             "director"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires separate PostgreSQL DATABASE_URL with NOBYPASSRLS"]
+    async fn approval_retries_and_competing_decisions() {
+        let store = ApprovalStore::connect(&std::env::var("DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        store.migrate().await.unwrap();
+        let tenant = Uuid::new_v4();
+        let key = RequestKey { tenant_id: tenant, id: Uuid::new_v4() };
+        let alice = actor(tenant, "alice", Role::Director);
+        let bob = actor(tenant, "bob", Role::Manager);
+        let carol = actor(tenant, "carol", Role::Director);
+        let outsider = actor(Uuid::new_v4(), "carol", Role::Director);
+        let amount = vnd("10000000").unwrap();
+        let (a, b) = tokio::join!(
+            store.submit(&alice, key, amount),
+            store.submit(&alice, key, amount)
+        );
+        assert_eq!(a.unwrap().required_role, "director");
+        assert_eq!(b.unwrap().rule_version, RULE_VERSION);
+        assert!(matches!(store.submit(&bob, key, amount).await, Err(Error::Conflict)));
+        assert!(matches!(store.submit(&alice, key, Decimal::ONE).await, Err(Error::Conflict)));
+        for user in [&alice, &bob, &outsider] {
+            assert!(matches!(store.decide(user, key, 1, true).await, Err(Error::Denied)));
+        }
+        assert!(matches!(store.read(&outsider, key).await, Err(Error::Denied)));
+        let (yes, no) = tokio::join!(
+            store.decide(&carol, key, 1, true),
+            store.decide(&carol, key, 1, false)
+        );
+        let approved = match (yes, no) {
+            (Ok(_), Err(Error::Conflict)) => true,
+            (Err(Error::Conflict), Ok(_)) => false,
+            other => panic!("expected one decision: {other:?}"),
+        };
+        let replay = store.decide(&carol, key, 1, approved).await.unwrap();
+        assert_eq!(replay.version, 2);
+        assert_eq!(replay.status, if approved { "approved" } else { "rejected" });
+        assert_eq!(store.submit(&alice, key, amount).await.unwrap().status, replay.status);
+        for (scope, expected) in [(tenant, (1, 2, 1)), (outsider.tenant_id, (0, 0, 0))] {
+            let mut tx = store.scoped(scope).await.unwrap();
+            let counts: (i64, i64, i64) = sqlx::query_as(
+                "SELECT (SELECT count(*) FROM enterprise.approval_request WHERE id=$1),
+                        (SELECT count(*) FROM enterprise.approval_audit WHERE request_id=$1),
+                        (SELECT count(*) FROM enterprise.approval_outbox WHERE request_id=$1)"
+            ).bind(key.id).fetch_one(&mut *tx).await.unwrap();
+            assert_eq!(counts, expected);
+            tx.commit().await.unwrap();
+        }
     }
 }

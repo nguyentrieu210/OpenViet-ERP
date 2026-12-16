@@ -3,9 +3,10 @@
   "private": true,
   "packageManager": "pnpm@12.21.0",
   "scripts": {
+    "check:framework": "node scripts/check-framework-revision.mjs",
     "dev": "node scripts/framework-web.mjs dev",
     "build": "node scripts/framework-web.mjs build",
     "typecheck": "node scripts/framework-web.mjs typecheck"
   },
-  "frameworkWeb": "f71f0769ca7029e63f086601f1120b87d5cb8604"
+  "frameworkWeb": "6b74e02b38ada487990236be7390ec927d7302d4"
 }

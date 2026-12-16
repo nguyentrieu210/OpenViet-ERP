@@ -1,6 +1,7 @@
 //! Read-only quantities from approved movements visible to the authenticated actor.
 pub(crate) mod journal;
 mod period;
+pub(crate) use period::STOCK_RULE;
 use crate::{authenticate_extension, ApiError, DocumentRuntime};
 use axum::{extract::State, http::HeaderMap, routing::get, Json, Router};
 use bigdecimal::BigDecimal;
