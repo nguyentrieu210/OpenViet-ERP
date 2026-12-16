@@ -1,0 +1,5 @@
+# 045 · Cấu hình duyệt ERP
+US1 Người nhập được phép xác nhận từ bản nháp khi không cần người khác duyệt. US2 Quản trị viên chọn chính sách riêng cho công ty và từng loại chứng từ.
+FR-001 Không cấu hình nghĩa là không yêu cầu duyệt. Không tự gửi khi lưu nháp, không giả lập hành động của người duyệt. Ghi hành động và tác giả thật. Không thay đổi phiếu chờ duyệt, quyền ký, quyền hạch toán, quy trình GIS hoặc biểu mẫu nền tảng.
+FR-002 Mở Cấu hình duyệt từ ERP, chọn công ty và loại chứng từ. Cho tắt, bật theo vai trò hoặc cấu hình các cấp theo ngưỡng cho chứng từ tiền. Giữ chính sách đã cấu hình, kiểm soát phiên bản, phân quyền và giới hạn đơn vị. Từ ngưỡng đầu tiên trở lên yêu cầu duyệt. Không bỏ qua bước duyệt bằng cách gọi thẳng API. Giữ xử lý yêu cầu trình duyệt tường minh của phiên bản cũ và trình ký văn bản đi.
+SC-001 Kiểm chứng phân tách công ty, đường xác nhận trực tiếp, chính sách thay đổi khi còn mở thẻ, lịch sử, ký, kho và sổ. Kiểm thử trên i7 trước khi chuyển live. Có bản sao và đường quay lại tương thích dữ liệu.

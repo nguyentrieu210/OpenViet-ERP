@@ -3355,7 +3355,7 @@ dependencies = [
 [[package]]
 name = "ovf-core"
 version = "1.3.0"
-source = "git+https://github.com/nguyentrieu210/OpenViet-Framework.git?rev=6b74e02b38ada487990236be7390ec927d7302d4#6b74e02b38ada487990236be7390ec927d7302d4"
+source = "git+https://github.com/nguyentrieu210/OpenViet-Framework.git?rev=776f33c36d8b194c4f6a20b54683903b14c15ab3#776f33c36d8b194c4f6a20b54683903b14c15ab3"
 dependencies = [
  "chrono",
  "serde",
@@ -3367,7 +3367,7 @@ dependencies = [
 [[package]]
 name = "ovf-engine"
 version = "1.3.0"
-source = "git+https://github.com/nguyentrieu210/OpenViet-Framework.git?rev=6b74e02b38ada487990236be7390ec927d7302d4#6b74e02b38ada487990236be7390ec927d7302d4"
+source = "git+https://github.com/nguyentrieu210/OpenViet-Framework.git?rev=776f33c36d8b194c4f6a20b54683903b14c15ab3#776f33c36d8b194c4f6a20b54683903b14c15ab3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3449,7 +3449,7 @@ dependencies = [
 [[package]]
 name = "ovf-plugins"
 version = "1.3.0"
-source = "git+https://github.com/nguyentrieu210/OpenViet-Framework.git?rev=6b74e02b38ada487990236be7390ec927d7302d4#6b74e02b38ada487990236be7390ec927d7302d4"
+source = "git+https://github.com/nguyentrieu210/OpenViet-Framework.git?rev=776f33c36d8b194c4f6a20b54683903b14c15ab3#776f33c36d8b194c4f6a20b54683903b14c15ab3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3460,7 +3460,7 @@ dependencies = [
 [[package]]
 name = "ovf-server"
 version = "1.3.0"
-source = "git+https://github.com/nguyentrieu210/OpenViet-Framework.git?rev=6b74e02b38ada487990236be7390ec927d7302d4#6b74e02b38ada487990236be7390ec927d7302d4"
+source = "git+https://github.com/nguyentrieu210/OpenViet-Framework.git?rev=776f33c36d8b194c4f6a20b54683903b14c15ab3#776f33c36d8b194c4f6a20b54683903b14c15ab3"
 dependencies = [
  "async-trait",
  "axum",
