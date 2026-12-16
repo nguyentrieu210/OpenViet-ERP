@@ -1,6 +1,8 @@
 # OpenViet-ERP
 
-Enterprise ERP suite built on [`OpenViet-Framework`](https://github.com/nguyentrieu210/OpenViet-Framework). See [application selection and direct links](docs/business-apps.md) and the [Văn phòng số guide](docs/digital-office.md).
+ERP services for accounting, people, digital office, operations and GIS survey expenses, built on [`OpenViet-Framework`](https://github.com/nguyentrieu210/OpenViet-Framework). See [application selection and direct links](docs/business-apps.md) and the [Văn phòng số guide](docs/digital-office.md).
+
+[Bản đồ mã nguồn ERP](docs/ban-do-ma-nguon.md) · [13 phân hệ](docs/business-apps.md) · [Ký tay nội bộ](docs/internal-signing.md)
 
 ## Architecture
 
