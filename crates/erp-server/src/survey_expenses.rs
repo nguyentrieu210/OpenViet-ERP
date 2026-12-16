@@ -60,6 +60,7 @@ struct ProjectList<'a> {
 
 pub(super) struct Runtime {
     service: SurveyExpenseService,
+    accounting: crate::AccountingRuntime,
     documents: DocumentRuntime,
     signing_key: Vec<u8>,
     source_owners: BTreeMap<Uuid, Uuid>,
@@ -133,6 +134,10 @@ impl Runtime {
             project.latitude = Some(point.latitude);
         }
         Ok(Arc::new(Self {
+            accounting: crate::AccountingRuntime {
+                service: Arc::new(ovf_accounting::AccountingService::new(authorizer.clone(), store.clone())),
+                documents: documents.clone(),
+            },
             service: SurveyExpenseService::new(authorizer, store),
             documents,
             signing_key,
@@ -220,6 +225,7 @@ async fn register(
     if project.organization_id != input.source_tenant_id {
         return Err(api_error(StatusCode::NOT_FOUND, "not_found", "survey project not found"));
     }
+    crate::module_guard::check(&rt.accounting, &actor, Some(&input.company_code), &["gis-expenses"]).await?;
     Ok(Json(rt.service.register(&actor, assignment, input).await.map_err(map_accounting_error)?))
 }
 
@@ -249,6 +255,13 @@ async fn act(
 ) -> Result<Json<SurveyExpense>, ApiError> {
     let rt = require(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    let claim = rt.service.get(&actor, id).await.map_err(map_accounting_error)?;
+    let modules: &[&str] = if matches!(input.action, SurveyExpenseAction::ApproveLevelTwo) {
+        &["gis-expenses", "accounting"]
+    } else {
+        &["gis-expenses"]
+    };
+    crate::module_guard::check(&rt.accounting, &actor, Some(&claim.company_code), modules).await?;
     Ok(Json(rt.service.act(&actor, id, input.action, input.expected_version).await.map_err(map_accounting_error)?))
 }
 
@@ -271,7 +284,7 @@ async fn projects(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let rt = require(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
-    rt.service.authorize_project_report(&actor, &query.company).map_err(map_accounting_error)?;
+    rt.service.authorize_project_report(&actor, &query.company).await.map_err(map_accounting_error)?;
     let mut projects: Vec<_> = rt.projects.iter().filter_map(|((tenant, _), project)| {
         (*tenant == actor.tenant_id()).then_some(project)
     }).collect();

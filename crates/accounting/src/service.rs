@@ -11,7 +11,7 @@ use crate::store::{
 use chrono::NaiveDate;
 use ovf_engine::Principal;
 use rust_decimal::Decimal;
-use std::{collections::BTreeMap, str::FromStr, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
 pub(crate) fn validate_code(raw: &str, field: &str) -> Result<String> {
@@ -29,7 +29,7 @@ pub(crate) fn validate_code(raw: &str, field: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-fn validate_currency(raw: &str) -> Result<String> {
+pub(crate) fn validate_currency(raw: &str) -> Result<String> {
     let upper = raw.trim().to_ascii_uppercase();
     if upper.len() != 3 || !upper.bytes().all(|b| b.is_ascii_uppercase()) {
         return Err(AccountingError::Validation(
@@ -51,19 +51,20 @@ fn journal_key(key: Option<String>) -> Result<Option<String>> {
 
 fn parse_non_negative_decimal(raw: &str, field: &str) -> Result<Decimal> {
     let trimmed = raw.trim();
-    let val = Decimal::from_str(trimmed)
+    let val = Decimal::from_str_exact(trimmed)
         .map_err(|_| AccountingError::Validation(format!("invalid decimal for {field}")))?;
-    if val.is_sign_negative() || val.scale() > 4 {
+    // Match numeric(20,4) before aggregation. Even 200 maximal lines fit Decimal.
+    if val.is_sign_negative() || val.scale() > 4 || val >= Decimal::from(10_000_000_000_000_000_i64) {
         return Err(AccountingError::Validation(format!(
-            "{field} must be non-negative with scale <= 4"
+            "{field} must be non-negative and fit numeric(20,4)"
         )));
     }
     Ok(val.normalize())
 }
 
 pub struct AccountingService {
-    authorizer: Arc<AccountingAuthorizer>,
-    store: Arc<dyn AccountingStore>,
+    pub(crate) authorizer: Arc<AccountingAuthorizer>,
+    pub(crate) store: Arc<dyn AccountingStore>,
 }
 
 impl AccountingService {
@@ -79,6 +80,9 @@ impl AccountingService {
         let company = validate_code(&input.company_code, "company_code")?;
         let code = validate_code(&input.code, "code")?;
         let currency = validate_currency(&input.currency)?;
+        if (code == "911") != (input.account_type == crate::AccountType::Closing) {
+            return Err(AccountingError::Validation("TK 911 phải thuộc nhóm kết chuyển và nhóm này chỉ dùng cho 911.".into()));
+        }
         let name = input.name.trim();
         if name.is_empty() || name.chars().count() > 200 {
             return Err(AccountingError::Validation(
@@ -86,6 +90,7 @@ impl AccountingService {
             ));
         }
 
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::ManageAccounts).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -112,6 +117,7 @@ impl AccountingService {
         company_code: &str,
     ) -> Result<Vec<Account>> {
         let company = validate_code(company_code, "company_code")?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::List).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -142,6 +148,7 @@ impl AccountingService {
             ));
         }
 
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::CreateDraft).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -210,6 +217,7 @@ impl AccountingService {
         company_code: &str,
     ) -> Result<Vec<JournalEntry>> {
         let company = validate_code(company_code, "company_code")?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::List).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -220,6 +228,18 @@ impl AccountingService {
         self.store.list_journals(actor.tenant_id(), &company).await
     }
 
+    /// Resolve a stock source independently of the paginated journal list.
+    pub async fn stock_journal(&self, actor: &Principal, company: &str, movement: Uuid) -> Result<Option<JournalEntry>> {
+        let code = validate_code(company, "company_code")?;
+        crate::access::check(self.store.as_ref(), actor, &code, AccountingAction::Read).await?;
+        self.authorizer.authorize(actor, actor.tenant_id(), &code, "journal", AccountingAction::Read)?;
+        let key = format!("stock:{movement}");
+        match self.store.journal_id_by_key(actor.tenant_id(), &code, &key).await? {
+            None => Ok(None),
+            Some(id) => self.read_journal(actor, &code, id).await.map(Some),
+        }
+    }
+
     pub async fn read_journal(
         &self,
         actor: &Principal,
@@ -227,6 +247,7 @@ impl AccountingService {
         id: Uuid,
     ) -> Result<JournalEntry> {
         let company = validate_code(company_code, "company_code")?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Read).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -252,6 +273,7 @@ impl AccountingService {
                 "expected_version must be positive".into(),
             ));
         }
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Post).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -293,6 +315,7 @@ impl AccountingService {
                 "expected_version must be positive".into(),
             ));
         }
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Reverse).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -314,6 +337,40 @@ impl AccountingService {
             .await
     }
 
+    pub async fn financial_report(
+        &self,
+        actor: &Principal,
+        company_code: &str,
+        currency: &str,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<crate::financial::FinancialReport> {
+        let company = validate_code(company_code, "company_code")?;
+        let currency = validate_currency(currency)?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Report).await?;
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            &company,
+            "financial",
+            AccountingAction::Report,
+        )?;
+        if from > to {
+            return Err(AccountingError::Validation(
+                "Ngày bắt đầu sau ngày kết thúc.".into(),
+            ));
+        }
+        let ledger = self
+            .store
+            .list_gl_entries(actor.tenant_id(), &company, None, None, Some(to))
+            .await?;
+        let accounts = self
+            .store
+            .list_accounts(actor.tenant_id(), &company)
+            .await?;
+        crate::financial::report(&company, &currency, from, to, &ledger, &accounts)
+    }
+
     pub async fn trial_balance_report(
         &self,
         actor: &Principal,
@@ -321,6 +378,7 @@ impl AccountingService {
         as_of: Option<NaiveDate>,
     ) -> Result<TrialBalanceReport> {
         let company = validate_code(company_code, "company_code")?;
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Report).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -416,6 +474,7 @@ impl AccountingService {
                 "ledger start date must not be after end date".into(),
             ));
         }
+        crate::access::check(self.store.as_ref(),actor,&company,AccountingAction::Report).await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),

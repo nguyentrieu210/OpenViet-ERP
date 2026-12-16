@@ -1,0 +1,2 @@
+# Đối chiếu bản tích hợp
+Đọc hợp đồng của ERP và Framework. Kiểm tra ghim bằng node scripts/check-framework-revision.mjs ở ERP, kiểm tra kiểu và dựng web ở Framework. Chạy thử các bài mua bán, kho, đối chiếu bút toán, nhân sự và văn phòng số trên dữ liệu mẫu cách ly. Không dùng dữ liệu người dùng khi kiểm thử. Để quay lại, dùng bộ giao diện và máy chủ trước đó đã lưu, giữ nguyên dữ liệu phát sinh và xác minh lại quyền truy cập.

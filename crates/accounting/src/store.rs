@@ -1,7 +1,8 @@
+use crate::access::{Policy, Rights, UnitGrant};
+use crate::company::{self, Change, Company, GroupReport, Period, Worksheet};
 use crate::error::{AccountingError, Result};
-use crate::model::{
-    Account, AccountType, GlEntry, JournalEntry, JournalLine, JournalStatus,
-};
+use crate::model::{Account, AccountType, GlEntry, JournalEntry, JournalLine, JournalStatus};
+use crate::modules::{Modules, Update};
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -88,10 +89,41 @@ pub struct AccountLedgerData {
 
 #[async_trait]
 pub trait AccountingStore: Send + Sync {
+    async fn modules(
+        &self,
+        tenant: Uuid,
+        code: &str,
+        user: &str,
+        change: Option<Update>,
+    ) -> Result<Modules>;
+    async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy>;
+    async fn save_policy(
+        &self,
+        tenant: Uuid,
+        by: &str,
+        code: &str,
+        policy: Policy,
+    ) -> Result<Policy>;
+    async fn document_space(&self, tenant: Uuid, code: &str) -> Result<Uuid>;
+    async fn rights(&self, tenant: Uuid, user: &str) -> Result<Rights>;
+    async fn save_rights(&self, tenant: Uuid, by: &str, user: &str, next: Rights)
+        -> Result<Rights>;
+    async fn companies(&self, tenant: Uuid) -> Result<Vec<Company>>;
+    async fn save_company(&self, tenant: Uuid, user: &str, change: Change) -> Result<Company>;
+    async fn group_report(
+        &self,
+        tenant: Uuid,
+        user: &str,
+        period: Period,
+        members: Vec<String>,
+        changes: Option<Worksheet>,
+    ) -> Result<GroupReport>;
     async fn create_account(&self, params: CreateAccountParams) -> Result<Account>;
     async fn list_accounts(&self, tenant_id: Uuid, company_code: &str) -> Result<Vec<Account>>;
     async fn create_journal_draft(&self, params: CreateJournalDraftParams) -> Result<JournalEntry>;
-    async fn list_journals(&self, tenant_id: Uuid, company_code: &str) -> Result<Vec<JournalEntry>>;
+    async fn list_journals(&self, tenant_id: Uuid, company_code: &str)
+        -> Result<Vec<JournalEntry>>;
+    async fn journal_id_by_key(&self, tenant_id: Uuid, company_code: &str, key: &str) -> Result<Option<Uuid>>;
     async fn read_journal(
         &self,
         tenant_id: Uuid,
@@ -225,7 +257,10 @@ pub struct PgAccountingStore {
 
 impl PgAccountingStore {
     pub async fn connect(url: &str) -> Result<Self> {
-        let pool = PgPoolOptions::new().max_connections(10).connect(url).await?;
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .connect(url)
+            .await?;
         let bypass: bool = sqlx::query_scalar(
             "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user",
         )
@@ -424,6 +459,20 @@ impl PgAccountingStore {
         Self::hydrate_journal(tx, row).await
     }
 
+    // All ledger writers share this transaction-scoped lock, including reversals
+    // and journals coming from other modules. A preview never holds this lock.
+    async fn lock_ledger(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant: Uuid,
+        company: &str,
+    ) -> Result<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("ovf_acc:{tenant}:{company}"))
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn post_journal_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         params: PostJournalParams,
@@ -463,6 +512,29 @@ impl PgAccountingStore {
             &current.lines,
         )
         .await?;
+
+        Self::lock_ledger(tx, params.tenant_id, &params.company_code).await?;
+        if current.lines.iter().any(|line| line.account_code == "911") {
+            let ledger = Self::fetch_gl_entries(
+                tx,
+                params.tenant_id,
+                &params.company_code,
+                None,
+                None,
+                Some(current.posting_date),
+            )
+            .await?;
+            let rows: Vec<PgAccountRow> = sqlx::query_as(
+                "SELECT tenant_id, company_code, code, name, account_type, currency, is_active, created_at
+                 FROM ovf_acc.account WHERE tenant_id=$1 AND company_code=$2 AND currency=$3",
+            ).bind(params.tenant_id).bind(&params.company_code).bind(&current.currency)
+             .fetch_all(&mut **tx).await?;
+            let accounts = rows
+                .into_iter()
+                .map(Account::try_from)
+                .collect::<Result<Vec<_>>>()?;
+            crate::financial::validate_close(&current, &ledger, &accounts)?;
+        }
 
         let entry_no = Self::allocate_entry_no(
             tx,
@@ -567,8 +639,280 @@ impl PgAccountingStore {
     }
 }
 
+pub(crate) async fn pg_rights(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    user: &str,
+) -> Result<Rights> {
+    let row=sqlx::query_as::<_,(i64,sqlx::types::Json<std::collections::BTreeMap<String,crate::access::CompanyRole>>,sqlx::types::Json<BTreeMap<String,UnitGrant>>)>("SELECT version,grants,unit_grants FROM ovf_acc.company_rights WHERE tenant_id=$1 AND user_id=$2 ORDER BY version DESC LIMIT 1")
+          .bind(tenant).bind(user).fetch_optional(&mut **tx).await?;
+    Ok(row
+        .map(|(version, grants, units)| Rights {
+            units: units.0,
+            version,
+            companies: grants.0,
+        })
+        .unwrap_or_default())
+}
+
+pub(crate) async fn pg_companies(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+) -> Result<Vec<Company>> {
+    let rows = sqlx::query_as::<_, Company>(
+        "SELECT code,name,parent,version FROM ovf_acc.company WHERE tenant_id=$1",
+    )
+    .bind(tenant)
+    .fetch_all(&mut **tx)
+    .await?;
+    let codes = sqlx::query_scalar::<_, String>(
+        "SELECT company_code FROM ovf_acc.account WHERE tenant_id=$1 UNION SELECT code FROM ovf_acc.company_space WHERE tenant_id=$1",
+    )
+    .bind(tenant)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(company::directory(rows, codes))
+}
+
 #[async_trait]
 impl AccountingStore for PgAccountingStore {
+    async fn modules(
+        &self,
+        tenant: Uuid,
+        code: &str,
+        user: &str,
+        change: Option<Update>,
+    ) -> Result<Modules> {
+        let mut tx = self.scoped(tenant).await?;
+        if change.is_some() {
+            // Serialize pins against disabling a module, including the first edit.
+            sqlx::query("SELECT code FROM ovf_acc.company_space WHERE tenant_id=$1 AND code=$2 FOR UPDATE")
+                .bind(tenant).bind(code).fetch_one(&mut *tx).await?;
+        }
+        let rows = sqlx::query_as::<_, (String, i64, Vec<String>)>(
+            "SELECT DISTINCT ON (owner_id) owner_id,version,ids FROM ovf_acc.erp_modules
+             WHERE tenant_id=$1 AND company=$2 AND owner_id IN ('',$3)
+             ORDER BY owner_id,version DESC",
+        )
+        .bind(tenant)
+        .bind(code)
+        .bind(user)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut state = Modules { company: code.into(), ..Default::default() };
+        for (owner, version, ids) in rows {
+            if owner.is_empty() {
+                (state.version, state.enabled) = (version, ids);
+            } else {
+                (state.pin_version, state.pins) = (version, ids);
+            }
+        }
+        if let Some(update) = change {
+            let pins = matches!(update, Update::Pins(..));
+            state.apply(update)?;
+            let (owner, version, ids) = if pins {
+                (user, state.pin_version, &state.pins)
+            } else {
+                ("", state.version, &state.enabled)
+            };
+            sqlx::query("INSERT INTO ovf_acc.erp_modules(tenant_id,company,owner_id,version,ids,updated_by)
+                         VALUES ($1,$2,$3,$4,$5,$6)")
+                .bind(tenant).bind(code).bind(owner).bind(version).bind(ids).bind(user)
+                .execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(state)
+    }
+
+    async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy> {
+        let mut tx = self.scoped(tenant).await?;
+        let row=sqlx::query_as::<_,(i64,sqlx::types::Json<std::collections::BTreeMap<String,Vec<ovf_engine::approval::ApprovalLevel>>>)>("SELECT version,rules FROM ovf_acc.approval_policy WHERE tenant_id=$1 AND company=$2 ORDER BY version DESC LIMIT 1")
+            .bind(tenant).bind(code).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(row
+            .map(|(version, rules)| Policy {
+                version,
+                rules: rules.0,
+            })
+            .unwrap_or_default())
+    }
+    async fn save_policy(
+        &self,
+        tenant: Uuid,
+        by: &str,
+        code: &str,
+        mut policy: Policy,
+    ) -> Result<Policy> {
+        let mut tx = self.scoped(tenant).await?;
+        let result=sqlx::query("INSERT INTO ovf_acc.approval_policy(tenant_id,company,version,rules,updated_by)
+            SELECT $1,$2,$3+1::bigint,$4,$5 WHERE $3=(SELECT coalesce(max(version),0) FROM ovf_acc.approval_policy WHERE tenant_id=$1 AND company=$2)
+            ON CONFLICT DO NOTHING")
+            .bind(tenant).bind(code).bind(policy.version).bind(sqlx::types::Json(&policy.rules)).bind(by)
+            .execute(&mut *tx).await?;
+        if result.rows_affected() != 1 {
+            return Err(company::stale());
+        }
+        tx.commit().await?;
+        policy.version += 1;
+        Ok(policy)
+    }
+    async fn document_space(&self, tenant: Uuid, code: &str) -> Result<Uuid> {
+        let mut tx = self.scoped(tenant).await?;
+        let query = "SELECT space_id FROM ovf_acc.company_space WHERE tenant_id=$1 AND code=$2";
+        let current = sqlx::query_scalar(query)
+            .bind(tenant)
+            .bind(code)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some(id) = current {
+            tx.commit().await?;
+            return Ok(id);
+        }
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 10004))")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let rows = pg_companies(&mut tx, tenant).await?;
+        if !rows.iter().any(|c| c.code == code) {
+            return Err(crate::AccountingError::Denied);
+        }
+        let primary: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ovf_acc.company_space WHERE tenant_id=$1 AND space_id=$1)",
+        )
+        .bind(tenant)
+        .fetch_one(&mut *tx)
+        .await?;
+        let id = if !primary && (rows.len() == 1 || code == "OVF-VN") {
+            tenant
+        } else {
+            Uuid::new_v4()
+        };
+        sqlx::query("INSERT INTO ovf_acc.company_space(tenant_id,code,space_id) VALUES ($1,$2,$3) ON CONFLICT(tenant_id,code) DO NOTHING")
+        .bind(tenant).bind(code).bind(id).execute(&mut *tx).await?;
+        let id = sqlx::query_scalar(query)
+            .bind(tenant)
+            .bind(code)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+    async fn rights(&self, tenant: Uuid, user: &str) -> Result<Rights> {
+        let mut tx = self.scoped(tenant).await?;
+        let rights = pg_rights(&mut tx, tenant, user).await?;
+        tx.commit().await?;
+        Ok(rights)
+    }
+    async fn save_rights(
+        &self,
+        tenant: Uuid,
+        by: &str,
+        user: &str,
+        mut next: Rights,
+    ) -> Result<Rights> {
+        let mut tx = self.scoped(tenant).await?;
+        let result=sqlx::query("INSERT INTO ovf_acc.company_rights(tenant_id,user_id,version,grants,updated_by,unit_grants)
+            SELECT $1,$2,$3+1::bigint,$4,$5,$6 WHERE $3=(SELECT coalesce(max(version),0) FROM ovf_acc.company_rights WHERE tenant_id=$1 AND user_id=$2)
+            ON CONFLICT DO NOTHING")
+            .bind(tenant).bind(user).bind(next.version).bind(sqlx::types::Json(&next.companies)).bind(by).bind(sqlx::types::Json(&next.units))
+            .execute(&mut *tx).await?;
+        if result.rows_affected() != 1 {
+            return Err(company::stale());
+        }
+        tx.commit().await?;
+        next.version += 1;
+        Ok(next)
+    }
+    async fn companies(&self, tenant: Uuid) -> Result<Vec<Company>> {
+        let mut tx = self.scoped(tenant).await?;
+        let rows = pg_companies(&mut tx, tenant).await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    async fn save_company(&self, tenant: Uuid, user: &str, change: Change) -> Result<Company> {
+        let mut tx = self.scoped(tenant).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 10004))")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let rows = pg_companies(&mut tx, tenant).await?;
+        let company = company::checked(&rows, change)?;
+        if let Some(parent) = &company.parent {
+            sqlx::query(
+                "INSERT INTO ovf_acc.company(tenant_id,code,name,version,updated_by)
+                VALUES ($1,$2,$2,1,$3) ON CONFLICT DO NOTHING",
+            )
+            .bind(tenant)
+            .bind(parent)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("INSERT INTO ovf_acc.company(tenant_id,code,name,parent,version,updated_by)
+             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (tenant_id,code) DO UPDATE
+             SET name=EXCLUDED.name,parent=EXCLUDED.parent,version=EXCLUDED.version,updated_at=now(),updated_by=EXCLUDED.updated_by")
+            .bind(tenant).bind(&company.code).bind(&company.name).bind(&company.parent)
+            .bind(company.version).bind(user).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(company)
+    }
+
+    async fn group_report(
+        &self,
+        tenant: Uuid,
+        user: &str,
+        period: Period,
+        members: Vec<String>,
+        changes: Option<Worksheet>,
+    ) -> Result<GroupReport> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await?;
+        Self::set_tenant(&mut tx, tenant).await?;
+        if company::subtree(&pg_companies(&mut tx, tenant).await?, &period.company)? != members {
+            return Err(AccountingError::Denied);
+        }
+        let accounts=sqlx::query_as::<_,PgAccountRow>("SELECT tenant_id,company_code,code,name,account_type,currency,is_active,created_at
+            FROM ovf_acc.account WHERE tenant_id=$1 AND company_code=ANY($2) AND currency=$3 ORDER BY company_code,code")
+            .bind(tenant).bind(&members).bind(&period.currency).fetch_all(&mut *tx).await?
+            .into_iter().map(Account::try_from).collect::<Result<Vec<_>>>()?;
+        let entries=sqlx::query_as::<_,PgGlRow>("SELECT tenant_id,id,company_code,journal_id,entry_no,line_no,posting_date,account_code,currency,debit,credit,description,created_at
+           FROM ovf_acc.gl_entry WHERE tenant_id=$1 AND company_code=ANY($2) AND posting_date<=$3")
+            .bind(tenant).bind(&members).bind(period.to).fetch_all(&mut *tx).await?
+            .into_iter().map(GlEntry::from).collect();
+        let saved=sqlx::query_scalar::<_,sqlx::types::Json<Worksheet>>("SELECT worksheet FROM ovf_acc.consolidation
+            WHERE tenant_id=$1 AND root=$2 AND start_date=$3 AND end_date=$4 AND currency=$5 ORDER BY version DESC LIMIT 1")
+            .bind(tenant).bind(&period.company).bind(period.from).bind(period.to).bind(&period.currency)
+            .fetch_optional(&mut *tx).await?.map(|row|row.0).unwrap_or_default();
+        let write = changes.is_some();
+        let result = company::consolidate(&period, members, accounts, entries, saved, changes)?;
+        if write {
+            let insert=sqlx::query("INSERT INTO ovf_acc.consolidation (tenant_id,root,start_date,end_date,currency,version,worksheet,created_by)
+              VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
+              .bind(tenant).bind(&period.company).bind(period.from).bind(period.to).bind(&period.currency)
+              .bind(result.sheet.version).bind(sqlx::types::Json(&result.sheet)).bind(user).execute(&mut *tx).await;
+            match insert {
+                Ok(r) if r.rows_affected() == 1 => {}
+                Err(e)
+                    if !e
+                        .as_database_error()
+                        .is_some_and(|e| e.code().as_deref() == Some("40001")) =>
+                {
+                    return Err(e.into())
+                }
+                _ => {
+                    return Err(AccountingError::Conflict(
+                        "Kỳ hợp nhất vừa được cập nhật.".into(),
+                    ))
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(result)
+    }
+
     async fn create_account(&self, params: CreateAccountParams) -> Result<Account> {
         let mut tx = self.scoped(params.tenant_id).await?;
         let inserted: Option<PgAccountRow> = sqlx::query_as(
@@ -643,6 +987,15 @@ impl AccountingStore for PgAccountingStore {
         Ok(out)
     }
 
+    async fn journal_id_by_key(&self, tenant_id: Uuid, company_code: &str, key: &str) -> Result<Option<Uuid>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM ovf_acc.journal_entry WHERE tenant_id=$1 AND company_code=$2 AND idempotency_key=$3"
+        ).bind(tenant_id).bind(company_code).bind(key).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
     async fn read_journal(
         &self,
         tenant_id: Uuid,
@@ -709,6 +1062,7 @@ impl AccountingStore for PgAccountingStore {
 
         validate_reversal_date(original.posting_date, params.reversal_date)?;
         let rev_id = Uuid::new_v4();
+        Self::lock_ledger(&mut tx, params.tenant_id, &params.company_code).await?;
         let rev_no = Self::allocate_entry_no(
             &mut tx,
             params.tenant_id,
@@ -902,6 +1256,13 @@ impl AccountingStore for PgAccountingStore {
 /// Tenant-isolated in-memory Accounting store for tests and ephemeral local development.
 #[derive(Default)]
 struct MemoryAccState {
+    modules: BTreeMap<(Uuid, String), Modules>,
+    pins: BTreeMap<(Uuid, String, String), (i64, Vec<String>)>,
+    policies: BTreeMap<(Uuid, String), Policy>,
+    spaces: BTreeMap<(Uuid, String), Uuid>,
+    rights: BTreeMap<(Uuid, String), Rights>,
+    companies: BTreeMap<(Uuid, String), Company>,
+    sheets: BTreeMap<(Uuid, Period), Worksheet>,
     accounts: BTreeMap<(Uuid, String, String), Account>,
     journals: BTreeMap<(Uuid, Uuid), JournalEntry>,
     idempotency: BTreeMap<(Uuid, String, String), Uuid>,
@@ -931,8 +1292,195 @@ impl MemoryAccountingStore {
     }
 }
 
+impl MemoryAccState {
+    fn directory(&self, tenant: Uuid) -> Vec<Company> {
+        company::directory(
+            self.companies
+                .iter()
+                .filter(|((id, _), _)| *id == tenant)
+                .map(|(_, r)| r.clone())
+                .collect(),
+            self.accounts
+                .keys()
+                .filter(|(id, _, _)| *id == tenant)
+                .map(|(_, code, _)| code.clone())
+                .chain(
+                    self.spaces
+                        .keys()
+                        .filter(|(id, _)| *id == tenant)
+                        .map(|(_, code)| code.clone()),
+                ),
+        )
+    }
+}
+
 #[async_trait]
 impl AccountingStore for MemoryAccountingStore {
+    async fn modules(
+        &self,
+        tenant: Uuid,
+        code: &str,
+        user: &str,
+        change: Option<Update>,
+    ) -> Result<Modules> {
+        let mut store = self.state.write().await;
+        let key = (tenant, code.to_owned());
+        let pin_key = (tenant, code.to_owned(), user.to_owned());
+        let mut state = store.modules.get(&key).cloned().unwrap_or_else(|| Modules {
+            company: code.into(),
+            ..Default::default()
+        });
+        if let Some((version, ids)) = store.pins.get(&pin_key) {
+            state.pin_version = *version;
+            state.pins.clone_from(ids);
+        }
+        if let Some(update) = change {
+            let pins = matches!(update, Update::Pins(..));
+            state.apply(update)?;
+            if pins {
+                store.pins.insert(pin_key, (state.pin_version, state.pins.clone()));
+            } else {
+                store.modules.insert(key, Modules {
+                    company: code.into(), enabled: state.enabled.clone(),
+                    version: state.version, ..Default::default()
+                });
+            }
+        }
+        Ok(state)
+    }
+
+    async fn policy(&self, tenant: Uuid, code: &str) -> Result<Policy> {
+        Ok(self
+            .state
+            .read()
+            .await
+            .policies
+            .get(&(tenant, code.to_owned()))
+            .cloned()
+            .unwrap_or_default())
+    }
+    async fn save_policy(
+        &self,
+        tenant: Uuid,
+        _by: &str,
+        code: &str,
+        mut policy: Policy,
+    ) -> Result<Policy> {
+        let mut state = self.state.write().await;
+        let entry = state.policies.entry((tenant, code.to_owned())).or_default();
+        if policy.version != entry.version {
+            return Err(company::stale());
+        }
+        policy.version += 1;
+        *entry = policy.clone();
+        Ok(policy)
+    }
+    async fn document_space(&self, tenant: Uuid, code: &str) -> Result<Uuid> {
+        let mut state = self.state.write().await;
+        let rows = state.directory(tenant);
+        if !rows.iter().any(|c| c.code == code) {
+            return Err(crate::AccountingError::Denied);
+        }
+        let primary = state
+            .spaces
+            .iter()
+            .any(|((t, _), id)| *t == tenant && *id == tenant);
+        Ok(*state
+            .spaces
+            .entry((tenant, code.to_owned()))
+            .or_insert_with(|| {
+                if !primary && (rows.len() == 1 || code == "OVF-VN") {
+                    tenant
+                } else {
+                    Uuid::new_v4()
+                }
+            }))
+    }
+    async fn rights(&self, tenant: Uuid, user: &str) -> Result<Rights> {
+        Ok(self
+            .state
+            .read()
+            .await
+            .rights
+            .get(&(tenant, user.to_owned()))
+            .cloned()
+            .unwrap_or_default())
+    }
+    async fn save_rights(
+        &self,
+        tenant: Uuid,
+        _by: &str,
+        user: &str,
+        mut next: Rights,
+    ) -> Result<Rights> {
+        let mut state = self.state.write().await;
+        let entry = state.rights.entry((tenant, user.to_owned())).or_default();
+        if entry.version != next.version {
+            return Err(company::stale());
+        }
+        next.version += 1;
+        *entry = next.clone();
+        Ok(next)
+    }
+    async fn companies(&self, tenant: Uuid) -> Result<Vec<Company>> {
+        Ok(self.state.read().await.directory(tenant))
+    }
+    async fn save_company(&self, tenant: Uuid, _user: &str, change: Change) -> Result<Company> {
+        let mut state = self.state.write().await;
+        let company = company::checked(&state.directory(tenant), change)?;
+        if let Some(parent) = &company.parent {
+            state
+                .companies
+                .entry((tenant, parent.clone()))
+                .or_insert_with(|| Company {
+                    code: parent.clone(),
+                    name: parent.clone(),
+                    version: 1,
+                    parent: None,
+                });
+        }
+        state
+            .companies
+            .insert((tenant, company.code.clone()), company.clone());
+        Ok(company)
+    }
+    async fn group_report(
+        &self,
+        tenant: Uuid,
+        _user: &str,
+        period: Period,
+        members: Vec<String>,
+        changes: Option<Worksheet>,
+    ) -> Result<GroupReport> {
+        let mut state = self.state.write().await;
+        if company::subtree(&state.directory(tenant), &period.company)? != members {
+            return Err(AccountingError::Denied);
+        }
+        let accounts = state
+            .accounts
+            .values()
+            .filter(|a| a.tenant_id == tenant && members.contains(&a.company_code))
+            .cloned()
+            .collect();
+        let ledger = state
+            .gl_entries
+            .iter()
+            .filter(|e| {
+                e.tenant_id == tenant
+                    && members.contains(&e.company_code)
+                    && e.posting_date <= period.to
+            })
+            .cloned()
+            .collect();
+        let key = (tenant, period);
+        let saved = state.sheets.get(&key).cloned().unwrap_or_default();
+        let write = changes.is_some();
+        let result = company::consolidate(&key.1, members, accounts, ledger, saved, changes)?;
+        if write {
+            state.sheets.insert(key, result.sheet.clone());
+        }
+        Ok(result)
+    }
     async fn create_account(&self, params: CreateAccountParams) -> Result<Account> {
         let mut guard = self.state.write().await;
         let key = (
@@ -1046,8 +1594,17 @@ impl AccountingStore for MemoryAccountingStore {
             .filter(|j| j.tenant_id == tenant_id && j.company_code == company_code)
             .cloned()
             .collect();
-        items.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        items.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         Ok(items)
+    }
+
+    async fn journal_id_by_key(&self, tenant_id: Uuid, company_code: &str, key: &str) -> Result<Option<Uuid>> {
+        let guard = self.state.read().await;
+        Ok(guard.idempotency.get(&(tenant_id, company_code.to_owned(), key.to_owned())).copied())
     }
 
     async fn read_journal(
@@ -1090,10 +1647,37 @@ impl AccountingStore for MemoryAccountingStore {
             )));
         }
 
+        if existing.lines.iter().any(|line| line.account_code == "911") {
+            let ledger: Vec<_> = guard
+                .gl_entries
+                .iter()
+                .filter(|e| {
+                    e.tenant_id == params.tenant_id
+                        && e.company_code == params.company_code
+                        && e.currency == existing.currency
+                })
+                .cloned()
+                .collect();
+            let accounts: Vec<_> = guard
+                .accounts
+                .values()
+                .filter(|a| {
+                    a.tenant_id == params.tenant_id
+                        && a.company_code == params.company_code
+                        && a.currency == existing.currency
+                })
+                .cloned()
+                .collect();
+            crate::financial::validate_close(&existing, &ledger, &accounts)?;
+        }
         let series_key = format!("JE-{:04}-", existing.posting_date.year());
         let counter = guard
             .counters
-            .entry((params.tenant_id, params.company_code.clone(), series_key.clone()))
+            .entry((
+                params.tenant_id,
+                params.company_code.clone(),
+                series_key.clone(),
+            ))
             .or_insert(0);
         *counter += 1;
         let entry_no = format!("{series_key}{:04}", *counter);
@@ -1168,7 +1752,11 @@ impl AccountingStore for MemoryAccountingStore {
         let series_key = format!("JE-{:04}-", params.reversal_date.year());
         let counter = guard
             .counters
-            .entry((params.tenant_id, params.company_code.clone(), series_key.clone()))
+            .entry((
+                params.tenant_id,
+                params.company_code.clone(),
+                series_key.clone(),
+            ))
             .or_insert(0);
         *counter += 1;
         let rev_no = format!("{series_key}{:04}", *counter);
@@ -1233,9 +1821,10 @@ impl AccountingStore for MemoryAccountingStore {
         updated_original.reversed_by_id = Some(rev_id);
         updated_original.version += 1;
 
-        guard
-            .journals
-            .insert((params.tenant_id, updated_original.id), updated_original.clone());
+        guard.journals.insert(
+            (params.tenant_id, updated_original.id),
+            updated_original.clone(),
+        );
         guard
             .journals
             .insert((params.tenant_id, rev_id), reversal.clone());

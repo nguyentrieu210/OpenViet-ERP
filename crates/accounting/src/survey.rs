@@ -183,19 +183,30 @@ impl SurveyExpenseService {
         Self { authorizer, store }
     }
 
-    fn authorize(
+    async fn authorize(
         &self,
         actor: &Principal,
         company: &str,
         action: AccountingAction,
     ) -> Result<()> {
+        crate::access::check(self.store.as_ref(),actor,company,action).await?;
         self.authorizer
             .authorize(actor, actor.tenant_id(), company, "survey_expense", action)
     }
 
-    pub fn authorize_project_report(&self, actor: &Principal, company: &str) -> Result<String> {
+    async fn authorize_locked(&self,tx:&mut Transaction<'_,Postgres>,actor:&Principal,company:&str,action:AccountingAction)->Result<()> {
+        if !actor.can_access_workbench(){return Err(AccountingError::Denied)}
+        if !crate::access::is_admin(actor){
+            let rows=crate::store::pg_companies(tx,actor.tenant_id()).await?;
+            let rights=crate::store::pg_rights(tx,actor.tenant_id(),actor.user_id()).await?;
+            crate::access::evaluate(&rows,&rights,company,action)?;
+        }
+        self.authorizer.authorize(actor,actor.tenant_id(),company,"survey_expense",action)
+    }
+
+    pub async fn authorize_project_report(&self, actor: &Principal, company: &str) -> Result<String> {
         let company = validate_code(company, "company")?;
-        self.authorize(actor, &company, AccountingAction::Report)?;
+        self.authorize(actor, &company, AccountingAction::Report).await?;
         Ok(company)
     }
 
@@ -206,7 +217,7 @@ impl SurveyExpenseService {
         mut input: RegisterSurveyExpense,
     ) -> Result<SurveyExpense> {
         input.company_code = validate_code(&input.company_code, "company_code")?;
-        self.authorize(actor, &input.company_code, AccountingAction::ManageAccounts)?;
+        self.authorize(actor, &input.company_code, AccountingAction::ManageAccounts).await?;
         input.expense_account_code = validate_code(&input.expense_account_code, "expense_account_code")?;
         input.payable_account_code = validate_code(&input.payable_account_code, "payable_account_code")?;
         let amount = parse_vnd(&input.amount_vnd)?;
@@ -339,12 +350,12 @@ impl SurveyExpenseService {
             sqlx::query_as("SELECT * FROM ovf_acc.survey_expense WHERE tenant_id=$1 AND id=$2")
                 .bind(tenant).bind(id).fetch_optional(&mut *tx).await?
                 .ok_or(AccountingError::NotFound)?;
-        self.authorize(actor, &request.company_code, AccountingAction::Read)?;
+        self.authorize_locked(&mut tx, actor, &request.company_code, AccountingAction::Read).await?;
         if actor.user_id() != request.requester_id
             && actor.user_id() != request.reviewer1_id
             && actor.user_id() != request.reviewer2_id
         {
-            self.authorize(actor, &request.company_code, AccountingAction::ManageAccounts)?;
+            self.authorize_locked(&mut tx, actor, &request.company_code, AccountingAction::ManageAccounts).await?;
         }
         tx.commit().await?;
         Ok(request)
@@ -358,10 +369,10 @@ impl SurveyExpenseService {
         before: Option<Uuid>,
     ) -> Result<SurveyExpenseList> {
         let company = validate_code(company, "company")?;
-        self.authorize(actor, &company, AccountingAction::List)?;
-        let is_admin = self.authorize(actor, &company, AccountingAction::ManageAccounts).is_ok();
-        let can_submit = self.authorize(actor, &company, AccountingAction::CreateDraft).is_ok();
-        let can_approve = self.authorize(actor, &company, AccountingAction::Post).is_ok();
+        self.authorize(actor, &company, AccountingAction::List).await?;
+        let is_admin = self.authorize(actor, &company, AccountingAction::ManageAccounts).await.is_ok();
+        let can_submit = self.authorize(actor, &company, AccountingAction::CreateDraft).await.is_ok();
+        let can_approve = self.authorize(actor, &company, AccountingAction::Post).await.is_ok();
         let tenant = actor.tenant_id();
         let mut tx = self.store.scoped(tenant).await?;
         let mut requests: Vec<SurveyExpense> = sqlx::query_as(
@@ -407,7 +418,7 @@ impl SurveyExpenseService {
         .bind(tenant).bind(id).fetch_optional(&mut *tx).await?
         .ok_or(AccountingError::NotFound)?;
         let (verb, version, status, capability, assignee) = action.transition(&request);
-        self.authorize(actor, &request.company_code, capability)?;
+        self.authorize_locked(&mut tx, actor, &request.company_code, capability).await?;
         if actor.user_id() != assignee {
             return Err(AccountingError::Denied);
         }
@@ -521,7 +532,7 @@ impl SurveyExpenseService {
         company: &str,
         project_id: Uuid,
     ) -> Result<ProjectExpenseReport> {
-        let company = self.authorize_project_report(actor, company)?;
+        let company = self.authorize_project_report(actor, company).await?;
         let tenant = actor.tenant_id();
         let mut tx = self.store.scoped(tenant).await?;
         let (posted_claims, debit, credit): (i64, Decimal, Decimal) = sqlx::query_as(

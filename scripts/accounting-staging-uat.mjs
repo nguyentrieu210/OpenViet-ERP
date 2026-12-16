@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 const { OVF_STAGING_URL, OVF_TENANT_A_TOKEN, OVF_TENANT_B_TOKEN, OVF_APPROVER_TOKEN } = process.env;
 assert(OVF_STAGING_URL && OVF_TENANT_A_TOKEN && OVF_TENANT_B_TOKEN && OVF_APPROVER_TOKEN);
 const root = '/api/accounting';
-const companyCode = 'UAT-ERP';
+// Each fresh tenant starts with a single registered company.
+const companyCode = 'OVF-VN';
 const company = `company=${companyCode}`;
 
 function decimal(value) {
@@ -94,6 +95,13 @@ if (mode === 'seed') {
   const page = await request('/', { token: '' });
   assert.match(page, /<script\b[^>]*type="module"/);
   await request(`${root}/accounts?${company}`, { token: '', status: 401 });
+  await request(`${root}/accounts`, {
+    status: 403,
+    body: {
+      company_code: 'UAT-ERP', code: '111-VND', name: 'UAT 111 VND',
+      account_type: 'asset', currency: 'VND',
+    },
+  });
   for (const currency of ['VND', 'USD']) {
     for (const [code, type] of [['111', 'asset'], ['511', 'income']]) {
       await request(`${root}/accounts`, {

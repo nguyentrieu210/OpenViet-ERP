@@ -1,4 +1,9 @@
+mod document_rules;
+mod optional_approval;
+mod relations;
 mod business_apps;
+mod module_guard;
+mod module_settings;
 mod inventory;
 mod gis_reference;
 mod office_signing;
@@ -21,7 +26,7 @@ use ovf_accounting::{
 };
 use ovf_core::AppRegistry;
 use ovf_engine::{
-    CedarAuthorizer, DocumentService, EngineError, MemoryDocumentStore, PgDocumentStore, Principal,
+    CedarAuthorizer, DocumentService, MemoryDocumentStore, PgDocumentStore, Principal,
 };
 use ovf_server::{
     bind_addr_from_env, build_plugin_runtime, build_router_with_rate_limit,
@@ -48,27 +53,8 @@ struct AccountingState {
     runtime: Option<AccountingRuntime>,
 }
 
-async fn authenticate_extension(
-    runtime: &DocumentRuntime,
-    headers: &HeaderMap,
-) -> Result<Principal, ApiError> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|value| !value.is_empty() && value.len() <= 65_536)
-        .ok_or_else(|| EngineError::Unauthorized("Authorization Bearer token required".into()))?;
-    // Apply the same issuer and membership checks that Framework uses for document routes.
-    if token.starts_with(ovf_engine::organizations::SESSION_PREFIX) {
-        return Ok(runtime
-            .service
-            .resolve_organization_session_for_issuer(token, runtime.verifier.expected_issuer())
-            .await?);
-    }
-    let identity = runtime.verifier.verify_identity(token).await?;
-    Ok(runtime.service.resolve_identity_tenant(&identity).await?)
-}
+use ovf_server::authenticate as authenticate_extension;
+mod company_scope;
 
 fn map_accounting_error(err: AccountingError) -> ApiError {
     match err {
@@ -140,6 +126,7 @@ async fn create_account(
 ) -> Result<(StatusCode, Json<ovf_accounting::Account>), ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&input.company_code), &["accounting"]).await?;
     let acct = rt
         .service
         .create_account(&actor, input)
@@ -163,6 +150,24 @@ async fn list_journals(
     Ok(Json(rows))
 }
 
+// Reconcile a lost posting receipt even when it is outside the last 100 entries.
+// The typed service checks both the tenant and the current company grant.
+async fn read_journal(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(q): Query<CompanyQuery>,
+) -> Result<Response, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    let journal = rt
+        .service
+        .read_journal(&actor, &q.company, id)
+        .await
+        .map_err(map_accounting_error)?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(journal)).into_response())
+}
+
 async fn create_journal(
     State(state): State<AccountingState>,
     headers: HeaderMap,
@@ -170,10 +175,12 @@ async fn create_journal(
 ) -> Result<(StatusCode, Json<ovf_accounting::JournalEntry>), ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&input.company_code), &["accounting"]).await?;
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    inventory::journal::check_manual(idempotency_key.as_deref(), &input.memo)?;
     let entry = rt
         .service
         .create_journal_draft(&actor, input, idempotency_key)
@@ -196,6 +203,8 @@ async fn post_journal(
 ) -> Result<Json<ovf_accounting::JournalEntry>, ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&body.company_code), &["accounting"]).await?;
+    inventory::journal::check_post(rt, &actor, &body.company_code, id).await?;
     let posted = rt
         .service
         .post_journal(&actor, &body.company_code, id, body.expected_version)
@@ -220,10 +229,12 @@ async fn reverse_journal(
 ) -> Result<Json<Value>, ApiError> {
     let rt = require_accounting(&state)?;
     let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&body.company_code), &["accounting"]).await?;
     let idempotency_key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    inventory::journal::check_manual(idempotency_key.as_deref(), "")?;
     let (original, reversal) = rt
         .service
         .reverse_journal(
@@ -257,6 +268,87 @@ fn csv_response(filename: &str, body: String) -> Response {
         resp.headers_mut().insert(header::CONTENT_DISPOSITION, val);
     }
     resp
+}
+
+#[derive(Deserialize)]
+struct FinancialQuery {
+    company: String,
+    currency: String,
+    from: NaiveDate,
+    to: NaiveDate,
+}
+
+use ovf_accounting::company::{Change, Company, GroupReport, Period, Worksheet};
+
+async fn list_companies(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<Company>>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .companies(&actor)
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
+async fn save_company(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Json(change): Json<Change>,
+) -> Result<Json<Company>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .save_company(&actor, change)
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
+async fn group_report(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(period): Query<Period>,
+) -> Result<Json<GroupReport>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .group_report(&actor, period, None)
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
+async fn save_group(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(period): Query<Period>,
+    Json(sheet): Json<Worksheet>,
+) -> Result<Json<GroupReport>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    module_guard::check(rt, &actor, Some(&period.company), &["accounting"]).await?;
+    rt.service
+        .group_report(&actor, period, Some(sheet))
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
+}
+
+async fn report_financial(
+    State(state): State<AccountingState>,
+    headers: HeaderMap,
+    Query(q): Query<FinancialQuery>,
+) -> Result<Json<ovf_accounting::financial::FinancialReport>, ApiError> {
+    let rt = require_accounting(&state)?;
+    let actor = authenticate_extension(&rt.documents, &headers).await?;
+    rt.service
+        .financial_report(&actor, &q.company, &q.currency, q.from, q.to)
+        .await
+        .map(Json)
+        .map_err(map_accounting_error)
 }
 
 async fn report_trial_balance(
@@ -322,6 +414,7 @@ fn build_accounting_router(state: AccountingState) -> Router {
                 .post(create_journal)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
+        .route("/api/accounting/journals/{id}", get(read_journal))
         .route(
             "/api/accounting/journals/{id}/post",
             post(post_journal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
@@ -331,6 +424,8 @@ fn build_accounting_router(state: AccountingState) -> Router {
             post(reverse_journal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/accounting/reports/trial-balance", get(report_trial_balance))
+        .route("/api/accounting/reports/group", get(group_report).post(save_group).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)))
+        .route("/api/accounting/reports/financial", get(report_financial))
         .route("/api/accounting/reports/ledger", get(report_account_ledger))
         .with_state(state)
 }
@@ -344,6 +439,7 @@ fn build_erp_router(
     signing: Option<Arc<office_signing::Runtime>>,
     limiter: RateLimiter,
 ) -> Router {
+    let guard_runtime = acc_state.runtime.clone();
     let registry = fw_state.registry.clone();
     let inventory_runtime = fw_state.documents.clone();
     // Disable the inner Framework quota. Apply one shared quota to the complete API.
@@ -359,14 +455,25 @@ fn build_erp_router(
         let routes = office_signing::router(signing, router.clone());
         router = router.merge(routes);
     }
-    if apps.contains(&BusinessApp::Accounting) {
-        router = router.merge(build_accounting_router(acc_state));
-    }
     if apps.contains(&BusinessApp::GisExpenses) {
         router = router.merge(gis_reference::router(gis));
-        if apps.contains(&BusinessApp::Accounting) {
-            router = router.merge(survey_expenses::router(survey));
+    }
+    if let Some(rt) = acc_state.runtime.clone() {
+        router = router.route_layer(middleware::from_fn_with_state(rt,company_scope::partition));
+    }
+    router = router.merge(company_scope::router(acc_state.clone()));
+    router = router.merge(module_settings::router(acc_state.clone(), &apps));
+    if apps.contains(&BusinessApp::Accounting) {
+        if apps.contains(&BusinessApp::Inventory) {
+            router = router.merge(inventory::journal::router(acc_state.clone()));
         }
+        router = router.merge(build_accounting_router(acc_state));
+    }
+    if apps.contains(&BusinessApp::GisExpenses) && apps.contains(&BusinessApp::Accounting) {
+        router = router.merge(survey_expenses::router(survey));
+    }
+    if let Some(rt) = guard_runtime {
+        router = router.route_layer(middleware::from_fn_with_state(rt, module_guard::authorize));
     }
     router
         .route("/api/erp/apps", get(move || async move { Json(apps) }))
@@ -419,24 +526,25 @@ async fn init_runtimes(
     if let Some(db_url) = db_url {
         validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_staging_auth)
             .map_err(std::io::Error::other)?;
-        let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
+        let business = PgDocumentStore::connect(&db_url).await?
+            .with_review_check(optional_approval::linked_cost)
+            .with_submitted_rule(inventory::STOCK_RULE).with_related_rules(relations::RULES)
+            .with_references(business_apps::reference_catalog()?);
+        let doc_store = Arc::new(match env::var("ERP_DIRECTORY_URL") {
+            Ok(url) => business.with_directory(&url).await?,
+            Err(env::VarError::NotPresent) => business,
+            Err(error) => return Err(error.into()),
+        });
         let migrate = env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1");
         if migrate {
             doc_store.migrate().await?;
         }
-        let acc_store = if accounting {
-            let store = Arc::new(PgAccountingStore::connect(&db_url).await?);
-            if migrate {
-                store.migrate().await?;
-            }
-            Some(store)
-        } else {
-            None
-        };
+        // The ERP company directory also partitions HR, inventory and commercial documents.
+        let acc_store = Arc::new(PgAccountingStore::connect(&db_url).await?);
+        if migrate { acc_store.migrate().await?; }
         let documents = DocumentRuntime {
             service: Arc::new(
-                DocumentService::new(registry, doc_authz.clone(), doc_store.clone())
-                    .with_required_workflows(business_apps::REQUIRE_WORKFLOW)
+                document_rules::configure(DocumentService::new(registry, doc_authz.clone(), doc_store.clone()))
                     .with_blobs(blobs),
             ),
             verifier: verifier.clone(),
@@ -452,14 +560,6 @@ async fn init_runtimes(
             gis_reference::Runtime::configured(&documents, doc_store, doc_authz, migrate).await?
         } else {
             None
-        };
-        let Some(acc_store) = acc_store else {
-            return Ok(ErpRuntimes {
-                documents: Some(documents),
-                signing,
-                gis,
-                ..Default::default()
-            });
         };
         let survey = survey_key
             .map(|key| survey_expenses::Runtime::configured(
@@ -489,8 +589,13 @@ async fn init_runtimes(
         );
         let documents = DocumentRuntime {
             service: Arc::new(
-                DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
-                    .with_required_workflows(business_apps::REQUIRE_WORKFLOW)
+                document_rules::configure(DocumentService::new(
+                    registry, doc_authz,
+                    Arc::new(MemoryDocumentStore::new()
+                        .with_submitted_rule(inventory::STOCK_RULE)
+                        .with_related_rules(relations::RULES)
+                        .with_references(business_apps::reference_catalog()?)),
+                ))
                     .with_blobs(blobs),
             ),
             verifier,
@@ -500,7 +605,7 @@ async fn init_runtimes(
         return Ok(ErpRuntimes {
             documents: Some(documents.clone()),
             signing: Some(office_signing::Runtime::memory(documents.clone())?),
-            accounting: accounting.then(|| AccountingRuntime {
+            accounting: Some(AccountingRuntime {
                 service: Arc::new(AccountingService::new(
                     acc_authz,
                     Arc::new(MemoryAccountingStore::new()),
@@ -590,11 +695,14 @@ mod tests {
         let verifier =
             Hs256JwtVerifier::new(TEST_SECRET, DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
         let documents = DocumentRuntime {
-            service: Arc::new(DocumentService::new(
+            service: Arc::new(document_rules::configure(DocumentService::new(
                 registry.clone(),
                 Arc::new(CedarAuthorizer::new().unwrap().require_app_role("payroll", "payroll")),
-                Arc::new(MemoryDocumentStore::new()),
-            ).with_required_workflows(business_apps::REQUIRE_WORKFLOW)),
+                Arc::new(MemoryDocumentStore::new()
+                    .with_submitted_rule(inventory::STOCK_RULE)
+                    .with_related_rules(relations::RULES)
+                    .with_references(business_apps::reference_catalog().unwrap())),
+            ))),
             verifier: Arc::new(verifier.clone()),
             backend: "memory",
             auth_mode: "hs256_dev",
@@ -637,6 +745,7 @@ mod tests {
     }
 
     mod digital_office;
+    mod module_preferences;
     mod operations;
 
     #[tokio::test]
@@ -717,7 +826,7 @@ mod tests {
         let health = json_body(res).await;
         assert_eq!(health["platform"], "OpenVietERP");
         assert_eq!(health["apps"], 3);
-        assert_eq!(health["doctypes"], 10);
+        assert_eq!(health["doctypes"], 12);
 
         let res = app
             .clone()
@@ -844,6 +953,29 @@ mod tests {
         assert_eq!(res.status(), StatusCode::CREATED);
         let draft = json_body(res).await;
         let je_id = draft["id"].as_str().unwrap().to_string();
+
+        let other_token = verifier
+            .issue_token(
+                &Principal::from_verified(Uuid::new_v4(), "other".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        for (token, expected) in [
+            (Some(&approver_token), StatusCode::OK),
+            (Some(&other_token), StatusCode::NOT_FOUND),
+            (None, StatusCode::UNAUTHORIZED),
+        ] {
+            let mut req = Request::get(format!("/api/accounting/journals/{je_id}?company=OVF-VN"));
+            if let Some(value) = token {
+                req = req.header(header::AUTHORIZATION, format!("Bearer {value}"));
+            }
+            let result = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(result.status(), expected);
+            if expected == StatusCode::OK {
+                assert_eq!(result.headers()[header::CACHE_CONTROL], "private, no-store");
+                assert_eq!(json_body(result).await, draft);
+            }
+        }
 
         let res = app
             .clone()

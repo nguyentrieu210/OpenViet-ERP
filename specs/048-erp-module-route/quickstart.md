@@ -1,0 +1,1 @@
+Chạy ERP độc lập với danh sách ứng dụng mặc định, đăng nhập và vào Kế toán, chọn Bút toán nhật ký, tạo nháp rồi chuyển phân hệ và mở lại. Kiểm tra không xuất hiện màn hình đối chiếu kho khi chưa đăng ký Kho.

@@ -30,7 +30,9 @@ use BusinessApp::*;
 
 pub(crate) type Apps = BTreeSet<BusinessApp>;
 pub(crate) const REQUIRE_WORKFLOW: &[&str] = &[
+    "hrm",
     "digital_office",
+    "erp_core",
     "payroll",
     "inventory",
     "sales",
@@ -78,7 +80,7 @@ pub(crate) fn resolve_apps(setting: Option<&str>) -> Result<Apps, String> {
     if apps.iter().any(|app| {
         matches!(
             app,
-            Attendance | Expenses | DigitalOffice | Payroll | Assets
+            Attendance | Expenses | DigitalOffice | Payroll | Assets | Crm | Inventory
         )
     }) {
         apps.insert(People);
@@ -143,6 +145,21 @@ fn embedded_manifests(apps: &Apps) -> Result<Vec<AppManifest>, serde_json::Error
             "../../../modules/digital-office/app.json"
         ))?);
     }
+    // Scope all non-child ERP records by the same department link. Older records
+    // remain readable to company-wide users until an administrator assigns them.
+    for manifest in &mut manifests {
+        crate::optional_approval::register(manifest);
+        if manifest.id != "erp_core" && !manifest.dependencies.iter().any(|id|id=="erp_core"){
+            manifest.dependencies.push("erp_core".into());
+        }
+        for doc in &mut manifest.doctypes {
+            if doc.is_child || matches!(doc.name.as_str(),"Branch"|"Department"|"JobTitle") || doc.fields.iter().any(|f|f.name=="department"){ continue; }
+            doc.fields.push(serde_json::from_value(serde_json::json!({
+                "name":"department","label":"Phòng ban","field_type":"link","section":"Tổ chức",
+                "target_doctype":"erp_core.Department"
+            }))?);
+        }
+    }
     Ok(manifests)
 }
 
@@ -160,7 +177,7 @@ pub(crate) fn build_erp_registry(apps: &Apps) -> Result<AppRegistry, Box<dyn Err
 }
 
 // Framework's generic lifecycle endpoints change status without evaluating
-// workflow transitions. Require the workflow for office types that define one.
+// workflow transitions. Require the workflow for ERP types that define one.
 pub(crate) async fn office_lifecycle(
     State(registry): State<Arc<AppRegistry>>,
     mut req: Request,
@@ -197,6 +214,23 @@ pub(crate) async fn office_lifecycle(
         }
     }
     next.run(req).await
+}
+
+/// Hiding a module must not let a master edit invalidate its stored records.
+/// This second catalog only supplies constraints. It grants no routes or roles.
+pub(crate) fn reference_catalog() -> Result<ovf_engine::store::ReferenceCatalog, Box<dyn Error>> {
+    let all = Apps::from([
+        People, Attendance, Payroll, Expenses, DigitalOffice, Inventory, Crm,
+        Purchasing, Sales, Manufacturing, Assets,
+    ]);
+    let mut registry = AppRegistry::default();
+    registry.register_all(embedded_manifests(&all)?)?;
+    let mut refs = ovf_engine::store::ReferenceCatalog::new(&registry);
+    refs.protect_date(("hrm", "AttendanceLog"), "employee", "work_date", "joined_date")?;
+    let handover = ("assets", "AssetTransfer");
+    refs.protect_date(handover, "employee", "handover_date", "joined_date")?;
+    refs.protect_date(handover, "asset", "handover_date", "acquired_on")?;
+    Ok(refs)
 }
 
 #[cfg(test)]
@@ -252,7 +286,7 @@ mod tests {
         for (app, names) in [
             (
                 "erp_core",
-                &["Department", "Employee", "ExpenseClaim", "ExpenseClaimItem"][..],
+                &["Branch", "JobTitle", "Department", "Employee", "ExpenseClaim", "ExpenseClaimItem"][..],
             ),
             ("hrm", &["AttendanceLog", "LeaveRequest"]),
             (

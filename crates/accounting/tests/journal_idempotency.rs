@@ -67,6 +67,16 @@ async fn exercise(store: Arc<dyn AccountingStore>) {
         ],
     };
     let create = |data, key: &str| service.create_journal_draft(&actor, data, Some(key.to_owned()));
+    // Reject before storage, even when the in-memory ledger could represent the sum.
+    for amount in ["10000000000000000", "79228162514264337593543950335", "0.00001"] {
+        let mut invalid = input.clone();
+        invalid.lines[0].debit = amount.into();
+        invalid.lines[1].credit = amount.into();
+        assert!(matches!(
+            create(invalid, "draft").await,
+            Err(AccountingError::Validation(_))
+        ), "amount outside numeric(20,4): {amount}");
+    }
     let different_currency = CreateJournalInput {
         currency: "USD".into(),
         ..input.clone()
@@ -150,7 +160,7 @@ async fn exercise(store: Arc<dyn AccountingStore>) {
         Err(AccountingError::Conflict(_))
     ));
 
-    let (a, b) = tokio::join!(create(input, "race"), create(different_date, "race"));
+    let (a, b) = tokio::join!(create(input.clone(), "race"), create(different_date, "race"));
     assert!(matches!(
         (a, b),
         (Ok(_), Err(AccountingError::Conflict(_))) | (Err(AccountingError::Conflict(_)), Ok(_))
@@ -159,4 +169,9 @@ async fn exercise(store: Arc<dyn AccountingStore>) {
         service.list_journals(&actor, company).await.unwrap().len(),
         3
     );
+
+    let mut boundary = input.clone();
+    boundary.lines[0].debit = "9999999999999999.9999".into();
+    boundary.lines[1].credit = "9999999999999999.9999".into();
+    create(boundary, "limit").await.unwrap();
 }

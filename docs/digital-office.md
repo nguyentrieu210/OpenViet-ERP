@@ -24,3 +24,7 @@ Tạo mẫu riêng tại **Văn phòng số → Chữ ký của tôi**. Sau khi 
 - Trong phạm vi được cấp, `viewer` xem danh sách và hồ sơ. `editor` tạo, sửa hồ sơ đang mở, trình duyệt và báo cáo kết quả. `approver` xét duyệt, xác nhận hoặc trả lại hồ sơ và có thể hủy hồ sơ đã xác nhận. `admin` có các khả năng trên, vẫn chịu ràng buộc về người tạo văn bản đi.
 - Văn bản đến và biên bản họp dùng thao tác xác nhận và hủy chuẩn của Framework. Văn bản đi và công việc dùng quy trình riêng, yêu cầu ghi lý do khi hủy. Không sửa nội dung trong thời gian chờ duyệt, chờ xác nhận hoặc sau khi đã xác nhận.
 - Các trường phòng ban và nhân viên không tự giới hạn người xem. Trước khi lưu nội dung hạn chế truy cập, quản trị viên cần thiết lập và kiểm tra quyền đọc, sửa, duyệt, phạm vi bản ghi và trường ẩn cho từng loại hồ sơ. Có thể dùng liên kết `department` trên cả bốn loại hoặc `assignee` trên công việc làm điều kiện phạm vi dữ liệu. Với tài khoản đã giới hạn theo liên kết, bản ghi thiếu giá trị liên kết đó sẽ không thuộc phạm vi được cấp.
+
+## Kiểm tra hạn xử lý
+
+Văn bản đến có thể chưa xác định hạn xử lý. Khi nhập hạn, chọn ngày nhận hoặc một ngày sau đó. Hồ sơ sai hạn phải được sửa ở bản nháp trước khi trình duyệt.
