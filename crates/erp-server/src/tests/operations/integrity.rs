@@ -231,7 +231,7 @@ fn merged(base: &Value, patch: Value) -> Value {
     v
 }
 #[tokio::test]
-async fn stock_codes_reject_uuid_and_document_number() {
+async fn stock_codes_reject_uuid_aliases() {
     let (l, _) = Lab::start().await;
     let item = l.stock().await;
     let wh = l.create_doc("inventory/Warehouse", json!({"code":"WH2","location":"B","name_vi":"Kho 2"})).await;
