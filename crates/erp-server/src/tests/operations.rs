@@ -77,6 +77,34 @@ async fn payroll_is_restricted_and_recomputes_exact_decimals() {
     .await;
 }
 
+#[tokio::test]
+async fn payroll_role_opens_pay_slips_to_a_non_admin() {
+    let (app, verifier) = with_apps(RateLimiter::new(100), resolve_apps(Some(SUITE)).unwrap());
+    let tenant = Uuid::new_v4();
+    let issue = |user: &str, role| {
+        let actor = Principal::from_verified(tenant, user.into(), [role]).unwrap();
+        verifier.issue_token(&actor, 300).unwrap()
+    };
+    let admin = issue("owner", Role::Admin);
+    let role = json!({"name":"payroll","label":"Kế toán lương","capability_roles":["editor"]});
+    request(&app, &admin, Method::POST, "/api/admin/roles", role, StatusCode::OK).await;
+    for (user, role) in [("clerk", "payroll"), ("editor", "editor")] {
+        let member = json!({"user_id":user,"display_name":user,"roles":[role],"status":"active"});
+        request(&app, &admin, Method::PUT, "/api/admin/users", member, StatusCode::OK).await;
+    }
+    create(&app, &admin, "erp_core/Employee", json!({
+        "employee_code":"E01","full_name":"Nhân viên A","employment_type":"full_time","active":true
+    })).await;
+    let (clerk, editor) = (issue("clerk", Role::Editor), issue("editor", Role::Editor));
+    let path = "/api/docs/payroll/PaySlip";
+    request(&app, &clerk, Method::GET, path, Value::Null, StatusCode::OK).await;
+    let slip = create(&app, &clerk, "payroll/PaySlip", json!({"employee":"E01","period":"2026-12-01",
+        "basis":"Ngày","units":"2","rate":"100000","allowance":"0","deduction":"0"})).await;
+    for method in [Method::GET, Method::POST] {
+        request(&app, &editor, method, path, json!({"data":slip["data"]}), StatusCode::FORBIDDEN).await;
+    }
+}
+
 async fn approve_trade(app: &Router, author: &str, approver: &str, doc: &Value) {
     let path = format!(
         "/api/docs/{}/{}/{}/workflow",
@@ -352,11 +380,13 @@ async fn inventory_uses_approved_movements_and_shared_masters() {
     let asset=create(&app,&admin,"assets/FixedAsset",json!({"code":"TS1","asset_name":"Máy bơm","acquired_on":"2026-12-01","cost":"9000000","depreciated":"1500000","status_asset":"Đang dùng"})).await;
     assert_eq!(asset["data"]["book_value"], "7500000");
     let report = "/api/erp/inventory/balances";
+    let mut manual = String::new();
     for (direction, quantity) in [("Nhập", "2.7"), ("Xuất", "1.2"), ("Nhập", "100")] {
         let entry=create(&app,&admin,"inventory/StockMovement",json!({"warehouse":"WH1","item":"V1","posting_date":"2026-12-12","direction":direction,"quantity":quantity,"lot_no":"A1","expiry_date":"2027-01-02","unit_price":"50000","reference":"A"})).await;
         if quantity == "100" {
             continue;
         }
+        manual = entry["id"].as_str().unwrap().into();
         let record = format!(
             "/api/docs/inventory/StockMovement/{}",
             entry["id"].as_str().unwrap()
@@ -400,6 +430,18 @@ async fn inventory_uses_approved_movements_and_shared_masters() {
         )
         .await;
     }
+    // SPEC 011: an approved movement with a free-text reference is manual, never an order journal.
+    let journal = format!("/api/accounting/stock-journals/{manual}");
+    let preview = format!("{journal}?company=OVF-VN");
+    let source = json!({"movement":manual,"version":3,"number":"STK-2026-00002","order":Uuid::nil(),
+        "reference":"A","date":"2026-12-12","inbound":false,"party":"KH","item":"V1","warehouse":"WH1",
+        "quantity":"1.2","amount":"60000","cost":"60000"});
+    let draft = json!({"company":"OVF-VN","source":source,
+        "accounts":{"inventory":"156","settlement":"131","income":"511","cost":"632"}});
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    request(&app, &admin, Method::GET, &preview, Value::Null, invalid).await;
+    request(&app, &admin, Method::POST, &journal, draft, invalid).await;
+    request(&app, &admin, Method::GET, &preview, Value::Null, invalid).await;
     let period = "/api/erp/inventory/period?from=2026-12-01&to=2026-12-31";
     let result = request(
         &app,
