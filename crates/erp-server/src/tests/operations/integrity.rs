@@ -237,11 +237,10 @@ async fn stock_codes_reject_uuid_and_document_number() {
     let wh = l.create_doc("inventory/Warehouse", json!({"code":"WH2","location":"B","name_vi":"Kho 2"})).await;
     let t = "inventory/StockMovement";
     let base = json!({"item":"TP","warehouse":"WH2","posting_date":"2026-05-01","direction":"Nhập","quantity":"1","unit_price":"40","reference":"QA"});
+    // Items and warehouses have no naming series, so the UUID is their only non-code alias.
     for (field, row) in [("item", &item), ("warehouse", &wh)] {
-        assert!(row["doc_no"].is_string(), "{row}");
-        for alias in [&row["id"], &row["doc_no"]] {
-            l.fail(t, merged(&base, json!({ field: alias })), INVALID).await;
-        }
+        assert!(row["doc_no"].is_null(), "{row}");
+        l.fail(t, merged(&base, json!({ field: row["id"] })), INVALID).await;
     }
     l.create_doc(t, base).await;
 }
