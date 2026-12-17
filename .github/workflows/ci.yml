@@ -21,6 +21,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Install protoc for the Temporal SDK protos
+        run: sudo apt-get update -q && sudo apt-get install -y -q protobuf-compiler
+      - name: Clippy the Temporal worker feature (SPEC 021)
+        run: cargo clippy -p ovf-enterprise --features temporal --all-targets -- -D warnings
       - name: Workspace tests
         run: cargo test --workspace
 
@@ -55,6 +59,14 @@ jobs:
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_erp
         run: cargo test -p ovf-accounting --test postgres_rls --test journal_idempotency --test financial -- --ignored
+      # The enterprise migrator would trip over the accounting migrations already applied to openviet_erp.
+      - name: Run enterprise approval store integration tests on their own database (SPEC 021)
+        env:
+          PGPASSWORD: ci_admin_password
+          DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/enterprise_test
+        run: |
+          psql -h 127.0.0.1 -U postgres -d openviet_erp -c "CREATE DATABASE enterprise_test OWNER ovf_app;"
+          cargo test -p ovf-enterprise -- --ignored
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -113,6 +125,13 @@ jobs:
             RAISE NOTICE 'PASS: durable survey receipts and audit, one accounting outbox record, and forced tenant RLS';
           END $$;
           SQL
+      - name: Run the ERP integrity UAT on an isolated erptest database (SPEC 010-016)
+        env:
+          PGPASSWORD: ci_admin_password
+          ERP_TEST_DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/erptest
+        run: |
+          psql -h 127.0.0.1 -U postgres -d openviet_erp -c "CREATE DATABASE erptest OWNER ovf_app;"
+          node scripts/erp-integrity-uat.mjs
 
   web:
     name: ERP Web Typecheck & Build
