@@ -156,7 +156,7 @@ mod tests {
             Arc::new(CedarAuthorizer::new().unwrap()),
             store,
         );
-        let verifier = Hs256JwtVerifier::new(&[7; 32], DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
+        let verifier = Hs256JwtVerifier::new([7; 32], DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
         let runtime = DocumentRuntime {
             service: Arc::new(service),
             verifier: Arc::new(verifier),
