@@ -98,3 +98,76 @@ async fn submitted(
     }
     Ok(docs)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::business_apps::{build_erp_registry, resolve_apps};
+    use axum::http::StatusCode;
+    use ovf_engine::{
+        store::{CreateDocumentParams, DocumentStore, TransitionDocumentParams},
+        CedarAuthorizer, DocumentService, Hs256JwtVerifier, MemoryDocumentStore, Principal, Role,
+        DEFAULT_AUDIENCE, DEFAULT_ISSUER,
+    };
+    use std::sync::Arc;
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn reports_fail_explicitly_past_10000_movements() {
+        // Seed approved rows straight into a store without STOCK_RULE; only the count matters.
+        let store = Arc::new(MemoryDocumentStore::new());
+        let tenant = Uuid::new_v4();
+        for _ in 0..10_001 {
+            let row = store
+                .create(CreateDocumentParams {
+                    source: None,
+                    marketplace_pin: None,
+                    tenant_id: tenant,
+                    app: "inventory".into(),
+                    doctype: "StockMovement".into(),
+                    doctype_version: 2,
+                    naming_series: None,
+                    initial_workflow_state: None,
+                    unique_values: vec![],
+                    data: json!({}),
+                    actor_id: "seed".into(),
+                    idempotency_key: None,
+                })
+                .await
+                .unwrap();
+            store
+                .transition(TransitionDocumentParams {
+                    marketplace_pin: None,
+                    tenant_id: tenant,
+                    app: row.app,
+                    doctype: row.doctype,
+                    doctype_version: 2,
+                    id: row.id,
+                    expected_version: row.version,
+                    target_state: DocumentState::Submitted,
+                    actor_id: "seed".into(),
+                })
+                .await
+                .unwrap();
+        }
+        let registry = build_erp_registry(&resolve_apps(Some("inventory")).unwrap()).unwrap();
+        let service = DocumentService::new(
+            Arc::new(registry),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            store,
+        );
+        let verifier = Hs256JwtVerifier::new([7; 32], DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
+        let runtime = DocumentRuntime {
+            service: Arc::new(service),
+            verifier: Arc::new(verifier),
+            backend: "memory",
+            auth_mode: "hs256_dev",
+        };
+        let actor = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+        let Err(ApiError(status, body)) = submitted(&runtime, &actor).await else {
+            panic!("a truncated movement list was returned");
+        };
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(body.to_string().contains("more than 10000"), "{body}");
+    }
+}

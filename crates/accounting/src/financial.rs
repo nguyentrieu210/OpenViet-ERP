@@ -310,3 +310,82 @@ pub(crate) fn validate_close(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+    use AccountType::*;
+
+    fn account(code: &str, account_type: AccountType, is_active: bool) -> Account {
+        Account {
+            tenant_id: Uuid::nil(),
+            company_code: "C".into(),
+            code: code.into(),
+            name: code.into(),
+            account_type,
+            currency: "VND".into(),
+            is_active,
+            created_at: chrono::Utc::now(),
+        }
+    }
+    fn line(journal: u128, code: &str, debit: i64, credit: i64) -> GlEntry {
+        GlEntry {
+            tenant_id: Uuid::nil(),
+            id: Uuid::new_v4(),
+            company_code: "C".into(),
+            journal_id: Uuid::from_u128(journal),
+            entry_no: format!("JE-{journal}"),
+            line_no: 1,
+            posting_date: NaiveDate::from_ymd_opt(2026, 6, 1).unwrap(),
+            account_code: code.into(),
+            currency: "VND".into(),
+            debit: debit.into(),
+            credit: credit.into(),
+            description: None,
+            created_at: chrono::Utc::now(),
+        }
+    }
+    /// A sale of 100 to `income`, plus `extra` ledger rows, against `accounts`.
+    fn run(income: &str, extra: Vec<GlEntry>, accounts: &[Account]) -> FinancialReport {
+        let mut ledger = vec![line(1, "131", 100, 0), line(1, income, 0, 100)];
+        ledger.extend(extra);
+        let day = |m| NaiveDate::from_ymd_opt(2026, m, 1).unwrap();
+        report("C", "VND", day(1), day(12), &ledger, accounts).unwrap()
+    }
+    fn chart(income: &str) -> Vec<Account> {
+        vec![
+            account("131", Asset, true),
+            account(income, Income, true),
+            account("911", Closing, true),
+            account("4212", Equity, true),
+        ]
+    }
+
+    #[test]
+    fn closing_review_blocks_unsafe_transfers() {
+        let ok = run("511", vec![], &chart("511"));
+        assert_eq!(ok.warning, None);
+        let codes: Vec<_> = ok.closing.iter().map(|l| l.account_code.as_str()).collect();
+        assert_eq!(codes, ["511", "911", "911", "4212"]);
+
+        let mut inactive = chart("511");
+        inactive[1].is_active = false;
+        let mut no_911 = chart("511");
+        no_911.retain(|a| a.code != "911");
+        let mut wrong_4212 = chart("511");
+        wrong_4212[3].account_type = Liability;
+        let open_911 = vec![line(2, "911", 50, 0), line(2, "131", 0, 50)];
+        for (report, expected) in [
+            (run("512", vec![], &chart("512")), "TK 512"),
+            (run("511", vec![], &inactive), "TK 511"),
+            (run("511", vec![], &no_911), "TK 911 thuộc nhóm kết chuyển"),
+            (run("511", vec![], &wrong_4212), "TK 4212 thuộc vốn chủ sở hữu"),
+            (run("511", open_911, &chart("511")), "TK 911 chưa cân đối"),
+        ] {
+            let warning = report.warning.unwrap_or_default();
+            assert!(warning.contains(expected), "{expected}: {warning}");
+            assert!(report.closing.is_empty(), "{expected}");
+        }
+    }
+}

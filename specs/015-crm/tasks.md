@@ -1,0 +1,6 @@
+# SPEC 015
+
+Ca stage sai trong `scripts/erp-integrity-uat.mjs` được đưa vào CI ở specs/044-erp-live/tasks.md T003. Phần giao diện nằm ở OpenViet-Framework và đi qua cổng spec của kho đó (specs/044-erp-live/tasks.md T003 trong Framework).
+
+- [X] T001 FR-001 FR-004 Kiểm thử phía máy chủ: Opportunity có stage ngoài danh sách, ContactLog có channel ngoài danh sách, và cả hai với customer không tồn tại đều 422; giá trị hợp lệ tạo được; viewer tạo bị 403 `crates/erp-server/src/tests/operations/integrity.rs` | check: cargo test -p ovf-erp-server crm_
+- [X] T002 FR-004 Kiểm thử giao diện trong CI: tách bảng hành động và phép so bản nguồn của RelatedActions sang module thuần, tách khóa bản nháp của DocTypePanel; node test xác nhận khách hàng sinh "Tạo cơ hội" và "Ghi liên hệ" với customer điền sẵn và khóa, khóa nháp khác nhau theo đích, bản ghi nguồn, phiên bản, người dùng và tenant, validate báo lỗi khi bản nguồn đổi version, trạng thái hoặc tenant `OpenViet-Framework:apps/web/src/erp/business/RelatedActions.tsx` `OpenViet-Framework:apps/web/src/erp/business/relatedActionRules.ts` `OpenViet-Framework:packages/workbench/src/components/DocTypePanel.tsx` `OpenViet-Framework:packages/workbench/src/draftKey.ts` `OpenViet-Framework:packages/workbench/tests/erp-workflows.test.mjs` | check: node --test packages/workbench/tests/erp-workflows.test.mjs (OpenViet-Framework)
